@@ -31,9 +31,9 @@ export function buildInjection(state, { budget = 700 } = {}) {
         const conditions = (hero.conditions || []).slice(0, 6).join(', ');
         sections.push({ id: 'hero', priority: 9, lines: [
             `HERO: ${displayName(hero)} — tier ${hero.tier}${hero.level ? `, level ${hero.level}` : ''}.${res ? ` ${res}.` : ''}`,
+            conditions ? `CONDITIONS: ${conditions}` : '',
             hero.name && hero.designation && hero.name !== hero.designation ? `DESIGNATION: ${hero.designation}` : '',
             abilities ? `ABILITIES: ${abilities}` : '',
-            conditions ? `CONDITIONS: ${conditions}` : '',
         ].filter(Boolean) });
     }
 
@@ -70,6 +70,12 @@ export function buildInjection(state, { budget = 700 } = {}) {
     if (state.world?.ritualRequired) {
         sections.push({ id: 'rule', priority: 11, lines: ['RULE: Monsters are nameless until a deliberate naming ritual. Never grant a monster name without ritual evidence.'] });
     }
+
+    // The main model writes the fiction; the director owns the ledger. Keep
+    // game language out of the prose and let the interface carry the numbers.
+    sections.push({ id: 'narration', priority: 20, lines: [
+        'NARRATION: Write only fiction. Never name or quantify mechanics in prose — no HP/MP, stamina, levels, experience, coins, tiers, checks, rolls, trackers, or UI labels, and no parenthetical numbers. Never open or close with a status header, timestamp, location tag, weather tag, or bracketed metadata. Show cost through breath, balance, wounds, fatigue, trembling, hunger, and heat. For example, write "the blow drives the air from your lungs", never "you lose 4 HP". The interface shows every number; the prose must read as if mechanics do not exist.',
+    ] });
 
     const header = '[WAYFARER]';
     const footer = '[/WAYFARER]';

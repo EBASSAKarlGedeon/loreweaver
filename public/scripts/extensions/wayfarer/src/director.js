@@ -39,6 +39,7 @@ Hard rules:
 - Do not create a cast member who was only mentioned; they must appear or act.
 - Prefer fewer, stronger ops. Maximum ${OP_LIMIT} ops.
 - Keep every string under 400 characters. Keep the summary under 400 characters.
+- The summary is continuity data, not prose. Do not put HP/MP, stamina, levels, exp, coins, tracker names, or any other game terms in it. Describe the fictional change.
 - If nothing changed, return {"scene":{},"ops":[],"summary":""}.
 `;
 

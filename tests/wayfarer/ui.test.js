@@ -7,6 +7,7 @@ import { ensureEntity } from '../../public/scripts/extensions/wayfarer/src/entit
 import { headerHtml } from '../../public/scripts/extensions/wayfarer/src/ui/header.js';
 import { panelHtml, presentNames } from '../../public/scripts/extensions/wayfarer/src/ui/panels.js';
 import { dockHtml, scrimHtml, TABS } from '../../public/scripts/extensions/wayfarer/src/ui/dock.js';
+import { echoHtml } from '../../public/scripts/extensions/wayfarer/src/ui/components.js';
 
 function dom(html) {
     return new JSDOM(html).window.document;
@@ -157,6 +158,26 @@ test('presentNames follows presence and skips stale entities', () => {
     const npc = ensureEntity(state, { designation: 'the warden', name: 'Corvin Vale', seq: 1 });
     state.present = [npc.id, 'missing', state.hero.id];
     assert.deepEqual(presentNames(state), ['Corvin Vale', 'Ashrith']);
+});
+
+test('echo renders tracker values and signed deltas outside the prose', () => {
+    const doc = dom(echoHtml({ seq: 7, chips: [
+        { kind: 'resource', label: 'STAMINA 22/26', delta: -4 },
+        { kind: 'resource', label: 'HP 15/15', delta: 5 },
+    ] }));
+    assert.equal(doc.querySelectorAll('.wf-chip--resource').length, 2);
+    assert.equal(doc.querySelector('.wf-chip--resource .wf-chip-label').textContent, 'STAMINA 22/26');
+    assert.equal(doc.querySelector('.wf-chip-delta--down').textContent, '−4');
+    assert.equal(doc.querySelector('.wf-chip-delta--up').textContent, '+5');
+});
+
+test('echo collapses duplicate chips from the same turn', () => {
+    const doc = dom(echoHtml({ seq: 8, chips: [
+        { kind: 'scene', label: 'Burnt abbey', detail: 'late afternoon' },
+        { kind: 'scene', label: 'Burnt abbey', detail: 'late afternoon' },
+        { kind: 'memory', label: 'Memory recorded' },
+    ] }));
+    assert.equal(doc.querySelectorAll('.wf-chip').length, 2);
 });
 
 test('scrim is a single close target', () => {

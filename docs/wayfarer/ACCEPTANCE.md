@@ -2,11 +2,12 @@
 
 Status recorded after the final test pass in the `Loreweaver-rpg` checkout.
 
-- Automated suite: **82 tests, 82 pass, 0 fail** (`npm run test:wayfarer`).
+- Automated suite: **86 tests, 86 pass, 0 fail** (`npm run test:wayfarer`).
 - Lint: **0 errors** (`npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet`).
-- Visual review: 1440x900, 728x900, and 375x800 at 1x; dark plus simulated light.
+- Visual review: 22 captures at 1440x900, 728x900, and 375x800 at 1x; dark plus simulated light.
 - Live browser: built-in extension loaded from `public/scripts/extensions/wayfarer/`; director turn and adoption
-  produced real Journal receipts against the free Nemotron profile.
+  produced real Journal receipts against the free Nemotron profile. A completed turn recorded the signed
+  `HP 96/100 −4` delta in the echo while the prose stayed free of stat names and numbers.
 
 ## Gates
 
@@ -31,13 +32,16 @@ Status recorded after the final test pass in the `Loreweaver-rpg` checkout.
 | A17 | Prompt injection is bounded and configurable | 700-token cap tests; Settings clamps to 200-700; 4 chars/token estimate documented | Met |
 | A18 | No server endpoint, telemetry, or hidden network path | `manifest.test.js` static checks; no fetch in extension; only Connection Manager transport | Met |
 | A19 | End campaign stops watching, closes the dock, and removes echoes | Browser probe: `active:false`, `dockOpen:false`, `echoes:0`; state restored after probe | Met |
-| A20 | Light and dark surfaces remain legible at all three widths | Six light captures and six dark captures; simulated light token set documented | Met |
+| A20 | Light and dark surfaces remain legible at all three widths | Fourteen dark captures and eight simulated-light captures across the three widths | Met |
 | A21 | Documentation covers install, use, architecture, QA, limits and known gaps | This docs set | Met |
+| A22 | Mechanic changes are displayed by the interface, never narrated by the main model | Priority-20 `NARRATION` contract; exact-value injection tests; `ops.test.js` signed deltas; `ui.test.js` echo chips; live turn | Met |
+| A23 | A completed generation reaches the director even though ST emits `chat.length` | `util.test.js` `resolveAssistantIndex`; live turn scheduled without a manual event | Met |
 
 ## Non-goals held
 
 - No embedded roleplay client or character-cell grid.
 - No state block pasted into the visible chat.
+- No stat names, numbers, checks, or trackers in the model's prose.
 - No RPG-Engine import in this version.
 - No pre-call referee.
 - No multi-call agent loop.

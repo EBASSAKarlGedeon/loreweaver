@@ -15,6 +15,8 @@ and no state block pasted into the prompt by the player. The chat stays the chat
 - Opt-in per chat. A chat with no campaign is left alone.
 - State lives in `chatMetadata.wayfarer`; per-turn receipts live in `message.extra.wayfarer`.
 - One director pass after a completed AI turn, with one strict JSON repair fallback.
+- Prose stays fiction. Exact vitals remain in the private prompt and in the UI; a turn's tracker changes
+  appear only as separate echo chips with signed deltas.
 - Only free Connection Manager profiles are listed; the default is OpenRouter Nemotron free.
 - JSON export/import for portable backups. No server endpoint, database, or telemetry.
 
@@ -64,6 +66,11 @@ failure is reported without applying partial bookkeeping.
 Each op must carry an evidence quote from the turn unless it is a manual or adoption action. Ops are
 whitelisted, clamped, deduplicated, and capped at 14 per pass. Memory additions are capped at 5 per turn.
 The result is written to the message receipt and the Journal.
+
+The main-chat injection carries the exact sheet values and a priority narration contract: the model writes
+fiction only, never stat names, numbers, checks, rolls, or status headers. Resource receipts compute a signed
+delta from the previous value, so the echo under the message can show `HP 96/100 −4` without the prose ever
+mentioning HP. The interface shows mechanics; the story does not.
 
 ### Panels
 

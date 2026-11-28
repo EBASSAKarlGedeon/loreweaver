@@ -12,7 +12,7 @@ import { findEntity, grantName, mergeEntities } from './src/entities.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
 import { echoHtml } from './src/ui/components.js';
-import { debounce, safeStr, safeInt, clamp, uid } from './src/util.js';
+import { debounce, safeStr, safeInt, clamp, uid, resolveAssistantIndex } from './src/util.js';
 
 const LOG = '[wayfarer]';
 const STATE_KEY = 'wayfarer';
@@ -199,12 +199,7 @@ function updateInjection() {
 }
 
 function lastAssistantIndex() {
-    const chat = ctx().chat || [];
-    for (let i = chat.length - 1; i >= 0; i--) {
-        const message = chat[i];
-        if (message && !message.is_user && !message.is_system) return i;
-    }
-    return -1;
+    return resolveAssistantIndex(ctx().chat, -1);
 }
 
 function messageExtra(message) {
@@ -892,8 +887,10 @@ function bindEvents() {
     c.eventSource.on(c.eventTypes.CHAT_LOADED, onChatChanged);
     c.eventSource.on(c.eventTypes.MORE_MESSAGES_LOADED, () => addAllEchoes());
     c.eventSource.on(c.eventTypes.GENERATION_ENDED, (index) => {
-        const resolved = Number.isFinite(Number(index)) ? Number(index) : lastAssistantIndex();
-        scheduleTurn(resolved);
+        // SillyTavern emits chat.length here, which is one past the new
+        // assistant message. Resolve to the actual completed message.
+        const resolved = resolveAssistantIndex(ctx().chat, index);
+        if (resolved >= 0) scheduleTurn(resolved);
     });
     c.eventSource.on(c.eventTypes.CHARACTER_MESSAGE_RENDERED, (index) => {
         if (Number.isFinite(Number(index))) setTimeout(() => addEcho(Number(index)), 0);

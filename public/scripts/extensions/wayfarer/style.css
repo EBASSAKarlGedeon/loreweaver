@@ -1263,27 +1263,47 @@
 .wf-echo {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 7px;
-    padding-top: 6px;
-    border-top: 1px dashed color-mix(in srgb, var(--wf-border) 75%, transparent);
-    opacity: 0.88;
+    justify-content: center;
+    gap: 6px;
+    margin: 10px auto 1px;
+    padding: 0;
+    max-width: 94%;
+    opacity: 0.92;
 }
 
 .wf-chip {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 1px 6px;
+    padding: 2px 8px;
     border: 1px solid color-mix(in srgb, var(--wf-border) 85%, transparent);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--wf-ink) 4%, transparent);
+    background: color-mix(in srgb, var(--wf-ink) 5%, transparent);
     color: var(--wf-muted);
     font-family: var(--mainFontFamily, system-ui, sans-serif);
-    font-size: 0.62rem;
+    font-size: 0.64rem;
     line-height: 1.45;
     letter-spacing: 0.01em;
 }
+
+.wf-chip--resource {
+    color: var(--wf-ink);
+    border-color: color-mix(in srgb, var(--wf-gold) 38%, var(--wf-border));
+    background: color-mix(in srgb, var(--wf-gold) 9%, transparent);
+}
+
+.wf-chip-label {
+    white-space: nowrap;
+}
+
+.wf-chip-delta {
+    margin-left: 2px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.wf-chip-delta--up { color: var(--wf-green); }
+.wf-chip-delta--down { color: #d98a82; }
 
 .wf-chip--error { color: #d98a82; border-color: rgba(200, 90, 80, 0.4); }
 .wf-chip--system { color: #9fb7c9; }
@@ -1435,6 +1455,13 @@ body.light .wf-pin-label {
 body.light .wf-chip {
     background: rgba(0, 0, 0, 0.035);
 }
+
+body.light .wf-chip--resource {
+    background: rgba(201, 168, 106, 0.14);
+}
+
+body.light .wf-chip-delta--up { color: #376c45; }
+body.light .wf-chip-delta--down { color: #9a3b34; }
 
 body.light .wf-form input,
 body.light .wf-form select,

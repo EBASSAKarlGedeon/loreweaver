@@ -35,8 +35,10 @@ test('hero.resource creates a resource at full value and clamps deltas', () => {
     const result = applyOp(state, { op: 'hero.resource', key: 'focus', max: 5, ...quote }, { seq: 1 });
     assert.equal(result.ok, true);
     assert.deepEqual(state.hero.resources.focus, { label: 'FOCUS', cur: 5, max: 5 });
-    applyOp(state, { op: 'hero.resource', key: 'focus', delta: -3, ...quote });
+    const drop = applyOp(state, { op: 'hero.resource', key: 'focus', delta: -3, ...quote });
     assert.equal(state.hero.resources.focus.cur, 2);
+    assert.equal(drop.chip.delta, -3);
+    assert.equal(drop.chip.label, 'FOCUS 2/5');
     applyOp(state, { op: 'hero.resource', key: 'focus', delta: -99, ...quote });
     assert.equal(state.hero.resources.focus.cur, 0);
     applyOp(state, { op: 'hero.resource', key: 'focus', set: 99, ...quote });
@@ -48,10 +50,14 @@ test('hero tier, level, stat, ability and condition update the sheet', () => {
     assert.equal(applyOp(state, { op: 'hero.tier', to: 'Extra', ...quote }).ok, true);
     assert.equal(state.hero.tier, 'Extra');
     assert.equal(applyOp(state, { op: 'hero.tier', to: 'Legendary', ...quote }).ok, false);
-    assert.equal(applyOp(state, { op: 'hero.level', delta: 2, ...quote }).ok, true);
+    const level = applyOp(state, { op: 'hero.level', delta: 2, ...quote });
+    assert.equal(level.ok, true);
     assert.equal(state.hero.level, 3);
-    assert.equal(applyOp(state, { op: 'hero.stat', key: 'might', delta: 2, ...quote }).ok, true);
+    assert.equal(level.chip.delta, 2);
+    const stat = applyOp(state, { op: 'hero.stat', key: 'might', delta: 2, ...quote });
+    assert.equal(stat.ok, true);
     assert.equal(state.hero.stats.might, 2);
+    assert.equal(stat.chip.delta, 2);
     assert.equal(applyOp(state, { op: 'hero.ability', name: 'Ash Step', text: 'Move without sound.', ...quote }).ok, true);
     assert.equal(state.hero.abilities.length, 1);
     const duplicate = applyOp(state, { op: 'hero.ability', name: 'ash step', ...quote });

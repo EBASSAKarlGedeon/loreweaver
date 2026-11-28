@@ -10,9 +10,9 @@ npm run test:wayfarer
 npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet
 ```
 
-Expected: 82 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
-op application and evidence gates, director parsing/validation/repair, snapshot budgeting, adoption, and UI
-escaping/panel presence.
+Expected: 86 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
+op application and evidence gates, director parsing/validation/repair, snapshot budgeting, adoption, generation
+event index resolution, and UI escaping/panel presence.
 
 ## Browser setup
 
@@ -42,6 +42,10 @@ escaping/panel presence.
 - Wait at least 650 ms after completion.
 - Verify exactly one Journal turn appears with a summary and chips.
 - Verify the message does not show a pasted state block.
+- Verify the prose does not name or quantify HP, MP, stamina, levels, XP, coins, tiers, checks, rolls, or
+  status headers. Cost must appear as physical consequence.
+- Verify any tracker change appears only in the echo chip below the message, with a signed delta such as
+  `HP 96/100 −4`.
 - Check the Hero/Threads/Memory/Cast panels for the applied changes.
 - If the response is malformed, verify one strict repair request is made; if it fails again, verify the old
   state is intact and the Journal shows an error.
@@ -94,7 +98,7 @@ escaping/panel presence.
 | 375x800 | dark | 345 px sheet, no horizontal scroll, 44 px tap targets |
 | 375x800 | light | labels hidden, icons readable, form controls full width |
 
-Review files are in `docs/wayfarer/reviews/`; see `README.md` for the inventory.
+The 22 review files are in `docs/wayfarer/reviews/`; see `README.md` for the inventory.
 
 ## Performance checks
 

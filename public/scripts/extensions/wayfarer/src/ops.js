@@ -70,6 +70,7 @@ export function applyOp(state, op, ctx = {}) {
         case 'hero.resource': {
             const key = safeStr(op.key || 'hp', 20).toLowerCase();
             const existing = state.hero.resources[key];
+            const before = existing ? Number(existing.cur) || 0 : null;
             const resource = existing || { label: key.toUpperCase(), cur: 100, max: 100 };
             if (op.max !== undefined) {
                 resource.max = Math.max(0, safeInt(op.max, resource.max));
@@ -79,7 +80,9 @@ export function applyOp(state, op, ctx = {}) {
             if (op.delta !== undefined) resource.cur = resource.cur + safeInt(op.delta, 0);
             resource.cur = clamp(resource.cur, 0, resource.max);
             state.hero.resources[key] = resource;
-            return { ok: true, chip: { kind: 'resource', label: `${resource.label} ${resource.cur}/${resource.max}`, detail: evidence } };
+            const chip = { kind: 'resource', label: `${resource.label} ${resource.cur}/${resource.max}`, detail: evidence };
+            if (before !== null && resource.cur !== before) chip.delta = resource.cur - before;
+            return { ok: true, chip };
         }
         case 'hero.tier': {
             const to = safeStr(op.to || op.tier, 40);
@@ -94,7 +97,9 @@ export function applyOp(state, op, ctx = {}) {
             if (op.set !== undefined) state.hero.level = Math.max(1, safeInt(op.set, before));
             else state.hero.level = Math.max(1, before + safeInt(op.delta ?? 1, 1));
             if (op.xpMax !== undefined) state.hero.xpMax = Math.max(1, safeInt(op.xpMax, state.hero.xpMax));
-            return { ok: true, chip: { kind: 'level', label: `Level ${state.hero.level}`, detail: evidence } };
+            const chip = { kind: 'level', label: `Level ${state.hero.level}`, detail: evidence };
+            if (state.hero.level !== before) chip.delta = state.hero.level - before;
+            return { ok: true, chip };
         }
         case 'hero.stat': {
             const key = safeStr(op.key, 40).toLowerCase();
@@ -102,7 +107,9 @@ export function applyOp(state, op, ctx = {}) {
             const before = safeInt(state.hero.stats[key], 0);
             const after = op.set !== undefined ? safeInt(op.set, before) : before + safeInt(op.delta ?? 1, 1);
             state.hero.stats[key] = after;
-            return { ok: true, chip: { kind: 'stat', label: `${key} ${after}`, detail: evidence } };
+            const chip = { kind: 'stat', label: `${key} ${after}`, detail: evidence };
+            if (after !== before) chip.delta = after - before;
+            return { ok: true, chip };
         }
         case 'hero.ability': {
             const name = safeStr(op.name, 120);

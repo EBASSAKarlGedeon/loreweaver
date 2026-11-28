@@ -74,7 +74,8 @@ turn rebuilds the state from the recent transcript before applying new bookkeepi
 
 ## Turn lifecycle
 
-1. `GENERATION_ENDED` fires for a completed assistant message (or the last assistant index is resolved).
+1. `GENERATION_ENDED` fires with `chat.length` (one past the new message). `resolveAssistantIndex` maps that
+   payload to the completed assistant message before scheduling.
 2. `scheduleTurn` checks the campaign and the auto-director setting, then debounces for 650 ms.
 3. `runTurn` skips user/system messages, serializes against the current busy flag, and guards against a chat
    switch by comparing the captured state object with the live state after the network call.
@@ -134,6 +135,11 @@ monster becomes a pending proposal until an explicit ritual grant passes.
 - `reasoning_effort: 'none'` is sent at the top level because the Nemotron server transport ignores a nested
   `reasoning` object and would otherwise spend the output budget on reasoning.
 - `setExtensionPrompt(PROMPT_KEY, text, 1, 4, false)` installs the bounded injection at chat depth 4.
+- The injection carries the exact hero sheet and a priority-20 `NARRATION` contract. The main model must not
+  name or quantify HP, MP, stamina, levels, XP, coins, tiers, checks, rolls, trackers, or status headers. Exact
+  values stay in the prompt because they are authoritative; the contract keeps them out of the prose.
+- Resource receipts store the previous value and the signed change. `echoHtml` renders the delta as a chip,
+  so mechanics are visible in the interface and absent from the story text.
 
 ## Failure behavior
 

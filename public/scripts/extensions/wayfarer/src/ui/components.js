@@ -56,14 +56,29 @@ export function quote(text) {
     return `<div class="wf-quote">“${esc(truncate(text, 240))}”</div>`;
 }
 
+function deltaHtml(chip) {
+    const delta = Number(chip?.delta);
+    if (!Number.isFinite(delta) || delta === 0) return '';
+    const sign = delta > 0 ? '+' : '−';
+    const tone = delta > 0 ? 'up' : 'down';
+    return `<span class="wf-chip-delta wf-chip-delta--${tone}">${sign}${Math.abs(delta)}</span>`;
+}
+
 export function chipHtml(chip) {
-    return `<span class="wf-chip wf-chip--${esc(chip?.kind || 'default')}" title="${esc(chip?.detail || '')}">${esc(chip?.label || 'Changed')}</span>`;
+    return `<span class="wf-chip wf-chip--${esc(chip?.kind || 'default')}" title="${esc(chip?.detail || '')}"><span class="wf-chip-label">${esc(chip?.label || 'Changed')}</span>${deltaHtml(chip)}</span>`;
 }
 
 export function echoHtml(entry) {
     if (!entry || !Array.isArray(entry.chips) || !entry.chips.length) return '';
-    const chips = entry.chips.slice(0, 4).map(chipHtml).join('');
-    const more = entry.chips.length > 4 ? `<span class="wf-chip wf-chip--more">+${entry.chips.length - 4}</span>` : '';
+    const seen = new Set();
+    const unique = entry.chips.filter(chip => {
+        const key = `${chip?.kind || ''}|${chip?.label || ''}|${chip?.detail || ''}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    const chips = unique.slice(0, 6).map(chipHtml).join('');
+    const more = unique.length > 6 ? `<span class="wf-chip wf-chip--more">+${unique.length - 6}</span>` : '';
     return `<div class="wf-echo" data-seq="${esc(entry.seq ?? '')}">${chips}${more}</div>`;
 }
 

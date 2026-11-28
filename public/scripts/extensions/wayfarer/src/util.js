@@ -78,6 +78,20 @@ export function initials(name) {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+export function resolveAssistantIndex(chat, index) {
+    const messages = asArray(chat);
+    const n = Number(index);
+    if (Number.isInteger(n) && n >= 0 && n < messages.length) {
+        const message = messages[n];
+        if (message && !message.is_user && !message.is_system) return n;
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+        const message = messages[i];
+        if (message && !message.is_user && !message.is_system) return i;
+    }
+    return -1;
+}
+
 export function dedupeStrings(values) {
     const seen = new Set();
     const out = [];

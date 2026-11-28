@@ -39,7 +39,9 @@ test('buildInjection includes scene, hero, present, threads, memory and ritual r
     assert.match(text, /\[\/WAYFARER\]$/);
     assert.match(text, /SCENE: Broken Shrine · ReVardanis · dusk · ashfall/);
     assert.match(text, /SITUATION: The road is watched\./);
-    assert.match(text, /HERO: Ashrith — tier Extra, level 4\./);
+    assert.match(text, /HERO: Ashrith — tier Extra, level 4\. HP 100\/100 · MP 50\/50\./);
+    assert.equal(text.includes('HEALTH:'), false);
+    assert.match(text, /NARRATION: Write only fiction\./);
     assert.match(text, /ABILITIES: Ash Step/);
     assert.match(text, /CONDITIONS: Bleeding/);
     assert.match(text, /PRESENT: Corvin Vale \(Extra\)/);
