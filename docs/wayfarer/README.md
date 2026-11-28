@@ -130,6 +130,9 @@ The test suite uses `node:test` and `jsdom`; it does not need a browser or netwo
 `docs/wayfarer/reviews/` were captured from the separate `Loreweaver-rpg` test checkout at 1440x900,
 728x900, and 375x800, dark and simulated light.
 
+The RPG-Engine parity audit is in [`RPG-ENGINE-GAP.md`](RPG-ENGINE-GAP.md); [`feature-picker.html`](feature-picker.html)
+is the same table as a selectable picker.
+
 ## Review screenshots
 
 | Panel | Dark desktop |

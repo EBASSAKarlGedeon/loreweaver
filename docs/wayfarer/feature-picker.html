@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wayfarer — RPG-Engine feature gaps</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--background); color: var(--foreground); }
+body { font-family: var(--font-sans); padding: 8px 0 22px; }
+.eyebrow { margin: 0 0 7px; color: var(--accent); font-size: 10.5px; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; letter-spacing: -.025em; }
+.dek { margin: 0; max-width: 72ch; color: var(--muted-foreground); font-size: 13.5px; line-height: 1.55; }
+.dek code { font-family: var(--font-mono); font-size: .92em; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.stat { display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 4px 9px; font-size: 11px; color: var(--muted-foreground); }
+.stat b { color: var(--foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 12px 0; margin-top: 4px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.toolbar input[type="search"], .toolbar select, .btn { font: inherit; font-size: 12px; }
+.toolbar input[type="search"], .toolbar select { min-height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); color: var(--secondary-foreground); padding: 6px 9px; }
+.toolbar input[type="search"] { flex: 1 1 190px; min-width: 145px; }
+.toolbar input[type="search"]::placeholder { color: var(--muted-foreground); }
+.toolbar input[type="search"]:focus-visible, .toolbar select:focus-visible, .btn:focus-visible, .pick-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn { min-height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); color: var(--secondary-foreground); padding: 6px 9px; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.btn:hover { border-color: var(--accent); }
+.btn--accent { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-surface); color: var(--accent-surface-foreground); }
+.btn--quiet { background: transparent; color: var(--muted-foreground); }
+.btn--quiet:hover { color: var(--foreground); }
+.bulk { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; padding-top: 2px; }
+.bulk-label { align-self: center; font-size: 10.5px; color: var(--muted-foreground); letter-spacing: .04em; text-transform: uppercase; }
+.table-wrap { width: 100%; }
+.gap-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.gap-table col.c-pick { width: 28px; }
+.gap-table col.c-id { width: 44px; }
+.gap-table col.c-layer { width: 66px; }
+.gap-table col.c-status { width: 72px; }
+.gap-table col.c-size { width: 38px; }
+.gap-table th { padding: 8px 5px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 10px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
+.gap-table td { padding: 9px 5px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.gap-table tbody tr { transition: background .12s ease; }
+.gap-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.gap-table tbody tr.is-picked { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.gap-table tbody tr[hidden] { display: none; }
+.pick { padding-top: 10px !important; }
+.pick-box { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.id { padding-top: 9px !important; }
+.id code { font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); }
+.feature { min-width: 0; }
+.name { font-size: 13.5px; font-weight: 680; line-height: 1.3; letter-spacing: -.005em; }
+.cat { margin-top: 3px; color: var(--muted-foreground); font-size: 10.5px; }
+.detail { margin: 5px 0 0; padding: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
+.detail div { margin-top: 2px; }
+.detail dt { display: inline; margin: 0 4px 0 0; color: var(--foreground); font-weight: 650; }
+.detail dt::after { content: ":"; }
+.detail dd { display: inline; margin: 0; }
+.badge { display: inline-block; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; padding: 2px 6px; font-size: 10.5px; line-height: 1.35; white-space: nowrap; }
+.badge.missing { border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); background: var(--warning-surface); color: var(--warning-foreground); }
+.badge.partial { border-color: color-mix(in srgb, var(--info) 42%, var(--border)); background: var(--info-surface); color: var(--info-foreground); }
+.badge.layer-backend { background: var(--code-background); color: var(--code-foreground); }
+.badge.layer-frontend { background: var(--accent-surface); color: var(--accent-surface-foreground); }
+.badge.layer-both { background: var(--secondary); color: var(--secondary-foreground); }
+.badge.size { font-family: var(--font-mono); color: var(--muted-foreground); }
+.selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); margin-top: -1px; }
+.selection-copy { color: var(--muted-foreground); font-size: 12px; }
+.selection-copy b { color: var(--foreground); font-variant-numeric: tabular-nums; }
+.selection-actions { display: flex; gap: 6px; align-items: center; }
+.empty { display: none; padding: 26px 0; color: var(--muted-foreground); font-size: 13px; text-align: center; }
+.empty.is-on { display: block; }
+.foot { margin: 12px 0 0; color: var(--muted-foreground); font-size: 10.5px; line-height: 1.5; }
+@media (max-width: 700px) {
+  body { padding-bottom: 16px; }
+  .toolbar { position: static; }
+  .toolbar input[type="search"] { flex: 1 1 100%; }
+  .toolbar select { flex: 1 1 120px; min-width: 0; }
+  .bulk { padding-top: 0; }
+  .gap-table, .gap-table thead, .gap-table tbody, .gap-table tr, .gap-table td { display: block; }
+  .gap-table thead { display: none; }
+  .gap-table tbody tr { position: relative; border: 1px solid color-mix(in srgb, var(--foreground) 16%, var(--border)); border-radius: var(--radius); background: var(--card); padding: 16px; margin: 0 0 9px; }
+  .gap-table tbody tr.is-picked { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .gap-table td { border: 0; padding: 0; }
+  .gap-table td.pick { position: absolute; top: 16px; right: 16px; width: auto; }
+  .gap-table td.id { padding: 0 0 2px !important; }
+  .gap-table td.feature { padding-right: 28px !important; }
+  .gap-table td.layer, .gap-table td.status, .gap-table td.size { display: inline-block; margin: 7px 6px 0 0; }
+  .gap-table td.layer::before, .gap-table td.status::before, .gap-table td.size::before { color: var(--muted-foreground); font-size: 9.5px; letter-spacing: .05em; text-transform: uppercase; }
+  .gap-table td.layer::before { content: "Layer: "; }
+  .gap-table td.status::before { content: "Status: "; }
+  .gap-table td.size::before { content: "Size: "; }
+  .selection { align-items: flex-start; }
+  .selection-actions { width: 100%; }
+  .selection-actions .btn { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="wf-gap-head">
+<p class="eyebrow">Wayfarer · parity audit</p>
+<h1>RPG-Engine features not ported</h1>
+<p class="dek">A selectable map of the current RPG-Engine against Wayfarer. SillyTavern basics are excluded. Tick the rows worth building; the IDs are the brief.</p>
+<div class="stats" id="stats">
+<span class="stat"><b>28</b> gaps</span>
+<span class="stat"><b>13</b> missing</span>
+<span class="stat"><b>15</b> partial</span>
+<span class="stat"><b>8</b> backend</span>
+<span class="stat"><b>5</b> frontend</span>
+<span class="stat"><b>15</b> both</span>
+</div>
+</header>
+<div class="toolbar" role="search">
+<input id="search" type="search" placeholder="Search trackers, memory, map…" aria-label="Search features">
+<select id="layer" aria-label="Filter by layer"><option value="all">All layers</option><option value="Backend">Backend</option><option value="Frontend">Frontend</option><option value="Both">Both</option></select>
+<select id="status" aria-label="Filter by status"><option value="all">All statuses</option><option value="Missing">Missing</option><option value="Partial">Partial</option></select>
+<select id="cat" aria-label="Filter by domain"><option value="all">All domains</option><option value="Trackers">Trackers</option><option value="Resolution">Resolution</option><option value="Memory">Memory &amp; NPCs</option><option value="World">World &amp; lore</option><option value="Presentation">Presentation</option></select>
+<div class="bulk"><span class="bulk-label">Bundles</span>
+<button class="btn btn--quiet" type="button" data-bundle="tracker">+ Tracker</button>
+<button class="btn btn--quiet" type="button" data-bundle="consequence">+ Consequence</button>
+<button class="btn btn--quiet" type="button" data-bundle="continuity">+ Continuity</button>
+<button class="btn btn--quiet" type="button" data-bundle="world">+ World</button>
+<button class="btn btn--quiet" type="button" id="clear">Clear</button>
+</div>
+</div>
+<main class="table-wrap">
+<table class="gap-table" id="gapTable">
+<colgroup><col class="c-pick"><col class="c-id"><col><col class="c-layer"><col class="c-status"><col class="c-size"></colgroup>
+<thead><tr><th aria-label="Pick"></th><th>ID</th><th>Feature / gap</th><th>Layer</th><th>Status</th><th>Size</th></tr></thead>
+<tbody>
+<tr data-id="T01" data-cat="Trackers" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T01" aria-label="Pick Custom tracker definitions"></td>
+  <td class="id"><label for="pick-T01"><code>T01</code></label></td>
+  <td class="feature">
+    <div class="name">Custom tracker definitions</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Tier and d20 give fixed HP/MP bars; freeform gives none. Labels, count, visibility and modes are fixed.</dd></div>
+      <div><dt>Adds</dt><dd>World-level tracker definitions: add/remove/rename, start/max, header/hero visibility, hidden, locked/unlimited.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="T02" data-cat="Trackers" data-layer="Backend" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T02" aria-label="Pick Tracker formulas + semantic roles"></td>
+  <td class="id"><label for="pick-T02"><code>T02</code></label></td>
+  <td class="feature">
+    <div class="name">Tracker formulas + semantic roles</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Numeric values are clamped; there is no formula parser and no link between a tracker and a system.</dd></div>
+      <div><dt>Adds</dt><dd>Safe formulas (for example level*20+80), derived caps, and life/level/exp/location/quest/day/time bindings.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="T03" data-cat="Trackers" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T03" aria-label="Pick NPC trackers"></td>
+  <td class="id"><label for="pick-T03"><code>T03</code></label></td>
+  <td class="feature">
+    <div class="name">NPC trackers</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Entities carry dormant resources/stats fields. Cast never renders them and no cast.resource op exists.</dd></div>
+      <div><dt>Adds</dt><dd>Per-NPC tracker sets, trigger defaults, per-turn caps, off-screen values, and owner-labelled receipts.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="T04" data-cat="Trackers" data-layer="Backend" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T04" aria-label="Pick Per-message snapshots + rewind"></td>
+  <td class="id"><label for="pick-T04"><code>T04</code></label></td>
+  <td class="feature">
+    <div class="name">Per-message snapshots + rewind</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Receipts hold display chips only; live state is one object; editing marks the timeline dirty and rebuilds later.</dd></div>
+      <div><dt>Adds</dt><dd>afterTrackers on each GM message, live state derived from the timeline, exact edit/delete/reroll/version rewind.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="T05" data-cat="Trackers" data-layer="Frontend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T05" aria-label="Pick Tracker bar + editors"></td>
+  <td class="id"><label for="pick-T05"><code>T05</code></label></td>
+  <td class="feature">
+    <div class="name">Tracker bar + editors</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Hero panel has bars and Edit sheet changes current/max of existing resources only. No NPC or message editor.</dd></div>
+      <div><dt>Adds</dt><dd>Generic bar with visibility modes, add/edit trackers, stats and conditions, NPC editor, per-message tracker editor.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="T06" data-cat="Trackers" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T06" aria-label="Pick Hero stat economy"></td>
+  <td class="id"><label for="pick-T06"><code>T06</code></label></td>
+  <td class="feature">
+    <div class="name">Hero stat economy</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>d20 stats are displayed; the director can change them through hero.stat. There is no player-owned economy.</dd></div>
+      <div><dt>Adds</dt><dd>Point-buy, free build, level-up points, spending floors/save, and an optional no-critical-failure rule.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="T07" data-cat="Trackers" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-T07" aria-label="Pick Actions &amp; abilities"></td>
+  <td class="id"><label for="pick-T07"><code>T07</code></label></td>
+  <td class="feature">
+    <div class="name">Actions &amp; abilities</div>
+    <div class="cat">Trackers &amp; sheets</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>abilities is a list of labels. The director can add one, but it has no mechanical effect.</dd></div>
+      <div><dt>Adds</dt><dd>Passive/active stat deltas, effective stats, GM award cards, auto-invoke from the player text, generated offers.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="R01" data-cat="Resolution" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-R01" aria-label="Pick Skill checks + referee"></td>
+  <td class="id"><label for="pick-R01"><code>R01</code></label></td>
+  <td class="feature">
+    <div class="name">Skill checks + referee</div>
+    <div class="cat">Resolution &amp; story rails</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Wayfarer deliberately has no pre-call referee; the model narrates outcomes without a check.</dd></div>
+      <div><dt>Adds</dt><dd>Referee call, DC bands, configurable die, crits, stat modifiers, dice pip, optional tracker inclusion.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="R02" data-cat="Resolution" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-R02" aria-label="Pick Death &amp; game over"></td>
+  <td class="id"><label for="pick-R02"><code>R02</code></label></td>
+  <td class="feature">
+    <div class="name">Death &amp; game over</div>
+    <div class="cat">Resolution &amp; story rails</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>HP clamps at zero, but there is no death state, death scene, badge or composer lock.</dd></div>
+      <div><dt>Adds</dt><dd>Life tracker transition, death scene call, game-over badge, composer lock, and revive on rewind.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="R03" data-cat="Resolution" data-layer="Backend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-R03" aria-label="Pick Scene manager + scene dice"></td>
+  <td class="id"><label for="pick-R03"><code>R03</code></label></td>
+  <td class="feature">
+    <div class="name">Scene manager + scene dice</div>
+    <div class="cat">Resolution &amp; story rails</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>The director can emit scene.set; cast presence is changed by hand. No staging call and no direction die.</dd></div>
+      <div><dt>Adds</dt><dd>Dedicated staging call, present-cast synchronization, and a d20 direction nudge every 15 turns.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="R04" data-cat="Resolution" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-R04" aria-label="Pick Thread pressure"></td>
+  <td class="id"><label for="pick-R04"><code>R04</code></label></td>
+  <td class="feature">
+    <div class="name">Thread pressure</div>
+    <div class="cat">Resolution &amp; story rails</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Threads can be opened and resolved with a label and notes; they do not age or force themselves back in.</dd></div>
+      <div><dt>Adds</dt><dd>Planted turn, age, OVERDUE state, and a d20 resurfacing directive on the next turn.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">S</span></td>
+</tr>
+<tr data-id="R05" data-cat="Resolution" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-R05" aria-label="Pick Choices / CYOA"></td>
+  <td class="id"><label for="pick-R05"><code>R05</code></label></td>
+  <td class="feature">
+    <div class="name">Choices / CYOA</div>
+    <div class="cat">Resolution &amp; story rails</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>The player types every action; there are no suggested actions or choice buttons.</dd></div>
+      <div><dt>Adds</dt><dd>Parse [[CHOICE]], render 2-6 buttons, submit a choice as the action, suppress on death/edit/generation.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">S</span></td>
+</tr>
+<tr data-id="M01" data-cat="Memory" data-layer="Backend" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-M01" aria-label="Pick Layered narrative history"></td>
+  <td class="id"><label for="pick-M01"><code>M01</code></label></td>
+  <td class="feature">
+    <div class="name">Layered narrative history</div>
+    <div class="cat">Memory &amp; NPCs</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>The director sees a bounded recent transcript plus per-turn memories. Nothing compresses older story.</dd></div>
+      <div><dt>Adds</dt><dd>Delta summary layers, always-fed narrative history, token budget, and rewind when past text changes.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="M02" data-cat="Memory" data-layer="Backend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-M02" aria-label="Pick Memory cadence + importance"></td>
+  <td class="id"><label for="pick-M02"><code>M02</code></label></td>
+  <td class="feature">
+    <div class="name">Memory cadence + importance</div>
+    <div class="cat">Memory &amp; NPCs</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Up to five memories are written per turn; there is no roll-up cadence, importance rating, or owner gate.</dd></div>
+      <div><dt>Adds</dt><dd>Every-N-turn roll-up, importance 1-3, pinned verbatim commitments, owner/trigger-gated feeding.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="M03" data-cat="Memory" data-layer="Frontend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-M03" aria-label="Pick Manual memory controls"></td>
+  <td class="id"><label for="pick-M03"><code>M03</code></label></td>
+  <td class="feature">
+    <div class="name">Manual memory controls</div>
+    <div class="cat">Memory &amp; NPCs</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>The Memory panel can record a witnessed note and archive/unarchive it; witness labels are supported.</dd></div>
+      <div><dt>Adds</dt><dd>Edit, pin, delete, auto/manual grouping, per-NPC memory view, and trigger words.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="M04" data-cat="Memory" data-layer="Backend" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-M04" aria-label="Pick NPC off-screen life"></td>
+  <td class="id"><label for="pick-M04"><code>M04</code></label></td>
+  <td class="feature">
+    <div class="name">NPC off-screen life</div>
+    <div class="cat">Memory &amp; NPCs</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>A cast member is present or absent, with notes. Nothing happens to them while off-screen.</dd></div>
+      <div><dt>Adds</dt><dd>Background tick, mini-goals, NPC-owned memories, importance, and day/time/location anchors.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="M05" data-cat="Memory" data-layer="Frontend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-M05" aria-label="Pick NPC profile, portrait, colors"></td>
+  <td class="id"><label for="pick-M05"><code>M05</code></label></td>
+  <td class="feature">
+    <div class="name">NPC profile, portrait, colors</div>
+    <div class="cat">Memory &amp; NPCs</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Cast cards show identity, tier, status and notes. Avatar is a static field; no profile popup or portrait tools.</dd></div>
+      <div><dt>Adds</dt><dd>Profile popup with bio, portrait generate/upload, dialogue color, and a per-character memory tab.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="W01" data-cat="World" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-W01" aria-label="Pick Lorebook / World Info retrieval"></td>
+  <td class="id"><label for="pick-W01"><code>W01</code></label></td>
+  <td class="feature">
+    <div class="name">Lorebook / World Info retrieval</div>
+    <div class="cat">World &amp; lore</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>The main chat sees Loreweaver World Info, but the Wayfarer director digest contains no lorebook at all.</dd></div>
+      <div><dt>Adds</dt><dd>Typed lore entries, always/keyword activation, regex/selective/chance/order/depth, BM25/embeddings, feed caps.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="W02" data-cat="World" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-W02" aria-label="Pick AI map + travel"></td>
+  <td class="id"><label for="pick-W02"><code>W02</code></label></td>
+  <td class="feature">
+    <div class="name">AI map + travel</div>
+    <div class="cat">World &amp; lore</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>A flat map with pins added by hand or by a director op; no POI generation, scale or travel.</dd></div>
+      <div><dt>Adds</dt><dd>POI call, seven scale tiers/units, placement and spacing rules, and travel between places.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="W03" data-cat="World" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-W03" aria-label="Pick World packs, editor, openings"></td>
+  <td class="id"><label for="pick-W03"><code>W03</code></label></td>
+  <td class="feature">
+    <div class="name">World packs, editor, openings</div>
+    <div class="cat">World &amp; lore</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Campaign state lives per chat. There is no world file, world editor, gallery, or multiple openings.</dd></div>
+      <div><dt>Adds</dt><dd>.mno-world format, world editor tabs, AI craft, multiple starts, custom opening, tracker overrides.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">XL</span></td>
+</tr>
+<tr data-id="W04" data-cat="World" data-layer="Frontend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-W04" aria-label="Pick Creation wizard"></td>
+  <td class="id"><label for="pick-W04"><code>W04</code></label></td>
+  <td class="feature">
+    <div class="name">Creation wizard</div>
+    <div class="cat">World &amp; lore</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Start asks for campaign title, hero name, world name, template and the ritual-naming rule.</dd></div>
+      <div><dt>Adds</dt><dd>Bio/avatar/stats/actions/trackers/opening/review steps, with a persisted draft.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="W05" data-cat="World" data-layer="Backend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-W05" aria-label="Pick Loreweaver import"></td>
+  <td class="id"><label for="pick-W05"><code>W05</code></label></td>
+  <td class="feature">
+    <div class="name">Loreweaver import</div>
+    <div class="cat">World &amp; lore</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Adoption reads the raw chat. There is no persona/card/book import and no refresh path.</dd></div>
+      <div><dt>Adds</dt><dd>Persona to hero, card to NPC/world, World Info to lore, chat import, dedupe and refresh.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="P01" data-cat="Presentation" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P01" aria-label="Pick Scene images"></td>
+  <td class="id"><label for="pick-P01"><code>P01</code></label></td>
+  <td class="feature">
+    <div class="name">Scene images</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>Wayfarer has no image path; it never drafts a prompt or renders a scene image.</dd></div>
+      <div><dt>Adds</dt><dd>Prompt drafting, provider selection, aspect/refs, image turns, and a lightbox.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">L</span></td>
+</tr>
+<tr data-id="P02" data-cat="Presentation" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P02" aria-label="Pick Context assembly + budget meter"></td>
+  <td class="id"><label for="pick-P02"><code>P02</code></label></td>
+  <td class="feature">
+    <div class="name">Context assembly + budget meter</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>A bounded digest and a 700-token character-based estimate; no section breakdown or live meter.</dd></div>
+      <div><dt>Adds</dt><dd>Explicit context sections, per-section budget, live token estimate, and per-call caps.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="P03" data-cat="Presentation" data-layer="Backend" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P03" aria-label="Pick Per-job model routing"></td>
+  <td class="id"><label for="pick-P03"><code>P03</code></label></td>
+  <td class="feature">
+    <div class="name">Per-job model routing</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>One free director profile handles every bookkeeping job.</dd></div>
+      <div><dt>Adds</dt><dd>Separate profiles for GM/check/trackers/memory/scene, sampling, max tokens, streaming, fallback.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-backend">Backend</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="P04" data-cat="Presentation" data-layer="Both" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P04" aria-label="Pick Full backup / merge"></td>
+  <td class="id"><label for="pick-P04"><code>P04</code></label></td>
+  <td class="feature">
+    <div class="name">Full backup / merge</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>JSON export/import of one campaign state. No adventures, worlds, heroes, prefs, or merge/replace.</dd></div>
+      <div><dt>Adds</dt><dd>One backup for adventures + worlds + heroes + prefs + libraries, with merge or replace.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="P05" data-cat="Presentation" data-layer="Frontend" data-status="Partial">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P05" aria-label="Pick Version history + state rollback"></td>
+  <td class="id"><label for="pick-P05"><code>P05</code></label></td>
+  <td class="feature">
+    <div class="name">Version history + state rollback</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>SillyTavern swipes and rerolls the text; Wayfarer has no state version browser or rollback.</dd></div>
+      <div><dt>Adds</dt><dd>Version browser tied to tracker snapshots; restore text and state together.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+<tr data-id="P06" data-cat="Presentation" data-layer="Both" data-status="Missing">
+  <td class="pick"><input type="checkbox" class="pick-box" id="pick-P06" aria-label="Pick Saved hero library + portrait gallery"></td>
+  <td class="id"><label for="pick-P06"><code>P06</code></label></td>
+  <td class="feature">
+    <div class="name">Saved hero library + portrait gallery</div>
+    <div class="cat">Presentation &amp; system</div>
+    <dl class="detail">
+      <div><dt>Now</dt><dd>One hero per campaign. ST personas/characters can supply a name/avatar, but not a reusable Wayfarer sheet.</dd></div>
+      <div><dt>Adds</dt><dd>Global saved heroes with portrait/bio/stats/trackers, pick/reuse at Start, 40-hero cap.</dd></div>
+    </dl>
+  </td>
+  <td class="layer"><span class="badge layer-both">Both</span></td>
+  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="size"><span class="badge size">M</span></td>
+</tr>
+</tbody>
+</table>
+<div class="empty" id="empty">No features match those filters.</div>
+</main>
+<footer class="selection">
+<div class="selection-copy"><b id="pickedCount">0</b> selected · <span id="shownCount">28</span> shown</div>
+<div class="selection-actions"><button class="btn btn--accent" type="button" id="copy">Copy selected IDs</button></div>
+</footer>
+<p class="foot">Sizes are rough: S under a day, M 1–3 days, L 4–8 days, XL 1–2+ weeks. Backend/frontend is where the work lives, not where the user sees it.</p>
+<script>
+(() => {
+  const KEY = 'wayfarer-rpg-gap-picks-v1';
+  const rows = Array.from(document.querySelectorAll('#gapTable tbody tr'));
+  const boxes = Array.from(document.querySelectorAll('.pick-box'));
+  const search = document.getElementById('search');
+  const layer = document.getElementById('layer');
+  const status = document.getElementById('status');
+  const cat = document.getElementById('cat');
+  const empty = document.getElementById('empty');
+  const pickedCount = document.getElementById('pickedCount');
+  const shownCount = document.getElementById('shownCount');
+  const copyBtn = document.getElementById('copy');
+  const state = { q: '', layer: 'all', status: 'all', cat: 'all' };
+
+  const BUNDLES = {
+    tracker: ['T01', 'T02', 'T03', 'T04', 'T05'],
+    consequence: ['T06', 'T07', 'R01', 'R02'],
+    continuity: ['M01', 'M02', 'M03', 'M04', 'W01'],
+    world: ['W03', 'W04', 'W05', 'W02']
+  };
+
+  function load() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(KEY) || '[]');
+      boxes.forEach(box => { box.checked = ids.includes(box.id.replace('pick-', '')); });
+    } catch (_) { /* private mode / disabled storage */ }
+  }
+
+  function save() {
+    try {
+      const ids = boxes.filter(box => box.checked).map(box => box.id.replace('pick-', ''));
+      localStorage.setItem(KEY, JSON.stringify(ids));
+    } catch (_) { /* private mode / disabled storage */ }
+  }
+
+  function rowId(row) { return row.dataset.id; }
+
+  function applyFilter() {
+    let shown = 0;
+    rows.forEach(row => {
+      const text = row.textContent.toLowerCase();
+      const ok = (!state.q || text.includes(state.q))
+        && (state.layer === 'all' || row.dataset.layer === state.layer)
+        && (state.status === 'all' || row.dataset.status === state.status)
+        && (state.cat === 'all' || row.dataset.cat === state.cat);
+      row.hidden = !ok;
+      if (ok) shown += 1;
+    });
+    shownCount.textContent = String(shown);
+    empty.classList.toggle('is-on', shown === 0);
+  }
+
+  function paintPicked() {
+    let picked = 0;
+    rows.forEach(row => {
+      const box = row.querySelector('.pick-box');
+      row.classList.toggle('is-picked', box.checked);
+      if (box.checked) picked += 1;
+    });
+    pickedCount.textContent = String(picked);
+  }
+
+  boxes.forEach(box => box.addEventListener('change', () => {
+    save();
+    paintPicked();
+  }));
+
+  search.addEventListener('input', () => { state.q = search.value.trim().toLowerCase(); applyFilter(); });
+  layer.addEventListener('change', () => { state.layer = layer.value; applyFilter(); });
+  status.addEventListener('change', () => { state.status = status.value; applyFilter(); });
+  cat.addEventListener('change', () => { state.cat = cat.value; applyFilter(); });
+
+  document.querySelectorAll('[data-bundle]').forEach(button => {
+    button.addEventListener('click', () => {
+      const ids = BUNDLES[button.dataset.bundle] || [];
+      boxes.forEach(box => {
+        if (ids.includes(box.id.replace('pick-', ''))) box.checked = true;
+      });
+      save();
+      paintPicked();
+    });
+  });
+
+  document.getElementById('clear').addEventListener('click', () => {
+    boxes.forEach(box => { box.checked = false; });
+    save();
+    paintPicked();
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    const ids = boxes.filter(box => box.checked).map(box => box.id.replace('pick-', ''));
+    if (!ids.length) {
+      copyBtn.textContent = 'Pick something first';
+      setTimeout(() => { copyBtn.textContent = 'Copy selected IDs'; }, 1600);
+      return;
+    }
+    const text = ids.join(', ');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand('copy'); } catch (_) { /* no-op */ }
+      area.remove();
+    }
+    copyBtn.textContent = 'Copied ' + ids.length;
+    setTimeout(() => { copyBtn.textContent = 'Copy selected IDs'; }, 1700);
+  });
+
+  load();
+  paintPicked();
+  applyFilter();
+})();
+</script>
+</body>
+</html>
