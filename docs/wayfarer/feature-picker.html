@@ -50,6 +50,12 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 .name { font-size: 13.5px; font-weight: 680; line-height: 1.3; letter-spacing: -.005em; }
 .cat { margin-top: 3px; color: var(--muted-foreground); font-size: 10.5px; }
 .detail { margin: 5px 0 0; padding: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
+.detail summary { display: inline-block; padding: 1px 0; color: var(--muted-foreground); font-size: 11px; cursor: pointer; list-style: none; }
+.detail summary::-webkit-details-marker { display: none; }
+.detail summary::before { content: ""; display: inline-block; width: 0; height: 0; margin-right: 5px; border-left: 4px solid var(--muted-foreground); border-top: 3px solid transparent; border-bottom: 3px solid transparent; vertical-align: 1px; transition: transform .12s ease; }
+.detail[open] summary::before { transform: rotate(90deg); }
+.detail summary:hover { color: var(--foreground); }
+.detail dl { margin: 4px 0 0; padding: 0; }
 .detail div { margin-top: 2px; }
 .detail dt { display: inline; margin: 0 4px 0 0; color: var(--foreground); font-weight: 650; }
 .detail dt::after { content: ":"; }
@@ -119,6 +125,7 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 <button class="btn btn--quiet" type="button" data-bundle="continuity">+ Continuity</button>
 <button class="btn btn--quiet" type="button" data-bundle="world">+ World</button>
 <button class="btn btn--quiet" type="button" id="clear">Clear</button>
+<button class="btn btn--quiet" type="button" id="toggleDetails">Show details</button>
 </div>
 </div>
 <main class="table-wrap">
@@ -132,10 +139,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Custom tracker definitions</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Tier and d20 give fixed HP/MP bars; freeform gives none. Labels, count, visibility and modes are fixed.</dd></div>
       <div><dt>Adds</dt><dd>World-level tracker definitions: add/remove/rename, start/max, header/hero visibility, hidden, locked/unlimited.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -147,10 +155,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Tracker formulas + semantic roles</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Numeric values are clamped; there is no formula parser and no link between a tracker and a system.</dd></div>
       <div><dt>Adds</dt><dd>Safe formulas (for example level*20+80), derived caps, and life/level/exp/location/quest/day/time bindings.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -162,10 +171,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">NPC trackers</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Entities carry dormant resources/stats fields. Cast never renders them and no cast.resource op exists.</dd></div>
       <div><dt>Adds</dt><dd>Per-NPC tracker sets, trigger defaults, per-turn caps, off-screen values, and owner-labelled receipts.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -177,10 +187,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Per-message snapshots + rewind</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Receipts hold display chips only; live state is one object; editing marks the timeline dirty and rebuilds later.</dd></div>
       <div><dt>Adds</dt><dd>afterTrackers on each GM message, live state derived from the timeline, exact edit/delete/reroll/version rewind.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -192,10 +203,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Tracker bar + editors</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Hero panel has bars and Edit sheet changes current/max of existing resources only. No NPC or message editor.</dd></div>
       <div><dt>Adds</dt><dd>Generic bar with visibility modes, add/edit trackers, stats and conditions, NPC editor, per-message tracker editor.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -207,10 +219,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Hero stat economy</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>d20 stats are displayed; the director can change them through hero.stat. There is no player-owned economy.</dd></div>
       <div><dt>Adds</dt><dd>Point-buy, free build, level-up points, spending floors/save, and an optional no-critical-failure rule.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -222,10 +235,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Actions &amp; abilities</div>
     <div class="cat">Trackers &amp; sheets</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>abilities is a list of labels. The director can add one, but it has no mechanical effect.</dd></div>
       <div><dt>Adds</dt><dd>Passive/active stat deltas, effective stats, GM award cards, auto-invoke from the player text, generated offers.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -237,10 +251,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Skill checks + referee</div>
     <div class="cat">Resolution &amp; story rails</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Wayfarer deliberately has no pre-call referee; the model narrates outcomes without a check.</dd></div>
       <div><dt>Adds</dt><dd>Referee call, DC bands, configurable die, crits, stat modifiers, dice pip, optional tracker inclusion.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -252,10 +267,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Death &amp; game over</div>
     <div class="cat">Resolution &amp; story rails</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>HP clamps at zero, but there is no death state, death scene, badge or composer lock.</dd></div>
       <div><dt>Adds</dt><dd>Life tracker transition, death scene call, game-over badge, composer lock, and revive on rewind.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -267,10 +283,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Scene manager + scene dice</div>
     <div class="cat">Resolution &amp; story rails</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>The director can emit scene.set; cast presence is changed by hand. No staging call and no direction die.</dd></div>
       <div><dt>Adds</dt><dd>Dedicated staging call, present-cast synchronization, and a d20 direction nudge every 15 turns.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -282,10 +299,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Thread pressure</div>
     <div class="cat">Resolution &amp; story rails</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Threads can be opened and resolved with a label and notes; they do not age or force themselves back in.</dd></div>
       <div><dt>Adds</dt><dd>Planted turn, age, OVERDUE state, and a d20 resurfacing directive on the next turn.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -297,10 +315,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Choices / CYOA</div>
     <div class="cat">Resolution &amp; story rails</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>The player types every action; there are no suggested actions or choice buttons.</dd></div>
       <div><dt>Adds</dt><dd>Parse [[CHOICE]], render 2-6 buttons, submit a choice as the action, suppress on death/edit/generation.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -312,10 +331,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Layered narrative history</div>
     <div class="cat">Memory &amp; NPCs</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>The director sees a bounded recent transcript plus per-turn memories. Nothing compresses older story.</dd></div>
       <div><dt>Adds</dt><dd>Delta summary layers, always-fed narrative history, token budget, and rewind when past text changes.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -327,10 +347,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Memory cadence + importance</div>
     <div class="cat">Memory &amp; NPCs</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Up to five memories are written per turn; there is no roll-up cadence, importance rating, or owner gate.</dd></div>
       <div><dt>Adds</dt><dd>Every-N-turn roll-up, importance 1-3, pinned verbatim commitments, owner/trigger-gated feeding.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -342,10 +363,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Manual memory controls</div>
     <div class="cat">Memory &amp; NPCs</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>The Memory panel can record a witnessed note and archive/unarchive it; witness labels are supported.</dd></div>
       <div><dt>Adds</dt><dd>Edit, pin, delete, auto/manual grouping, per-NPC memory view, and trigger words.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -357,10 +379,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">NPC off-screen life</div>
     <div class="cat">Memory &amp; NPCs</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>A cast member is present or absent, with notes. Nothing happens to them while off-screen.</dd></div>
       <div><dt>Adds</dt><dd>Background tick, mini-goals, NPC-owned memories, importance, and day/time/location anchors.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -372,10 +395,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">NPC profile, portrait, colors</div>
     <div class="cat">Memory &amp; NPCs</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Cast cards show identity, tier, status and notes. Avatar is a static field; no profile popup or portrait tools.</dd></div>
       <div><dt>Adds</dt><dd>Profile popup with bio, portrait generate/upload, dialogue color, and a per-character memory tab.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -387,10 +411,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Lorebook / World Info retrieval</div>
     <div class="cat">World &amp; lore</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>The main chat sees Loreweaver World Info, but the Wayfarer director digest contains no lorebook at all.</dd></div>
       <div><dt>Adds</dt><dd>Typed lore entries, always/keyword activation, regex/selective/chance/order/depth, BM25/embeddings, feed caps.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -402,10 +427,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">AI map + travel</div>
     <div class="cat">World &amp; lore</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>A flat map with pins added by hand or by a director op; no POI generation, scale or travel.</dd></div>
       <div><dt>Adds</dt><dd>POI call, seven scale tiers/units, placement and spacing rules, and travel between places.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -417,10 +443,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">World packs, editor, openings</div>
     <div class="cat">World &amp; lore</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Campaign state lives per chat. There is no world file, world editor, gallery, or multiple openings.</dd></div>
       <div><dt>Adds</dt><dd>.mno-world format, world editor tabs, AI craft, multiple starts, custom opening, tracker overrides.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -432,10 +459,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Creation wizard</div>
     <div class="cat">World &amp; lore</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Start asks for campaign title, hero name, world name, template and the ritual-naming rule.</dd></div>
       <div><dt>Adds</dt><dd>Bio/avatar/stats/actions/trackers/opening/review steps, with a persisted draft.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -447,10 +475,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Loreweaver import</div>
     <div class="cat">World &amp; lore</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Adoption reads the raw chat. There is no persona/card/book import and no refresh path.</dd></div>
       <div><dt>Adds</dt><dd>Persona to hero, card to NPC/world, World Info to lore, chat import, dedupe and refresh.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -462,10 +491,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Scene images</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>Wayfarer has no image path; it never drafts a prompt or renders a scene image.</dd></div>
       <div><dt>Adds</dt><dd>Prompt drafting, provider selection, aspect/refs, image turns, and a lightbox.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -477,10 +507,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Context assembly + budget meter</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>A bounded digest and a 700-token character-based estimate; no section breakdown or live meter.</dd></div>
       <div><dt>Adds</dt><dd>Explicit context sections, per-section budget, live token estimate, and per-call caps.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -492,10 +523,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Per-job model routing</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>One free director profile handles every bookkeeping job.</dd></div>
       <div><dt>Adds</dt><dd>Separate profiles for GM/check/trackers/memory/scene, sampling, max tokens, streaming, fallback.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -507,10 +539,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Full backup / merge</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>JSON export/import of one campaign state. No adventures, worlds, heroes, prefs, or merge/replace.</dd></div>
       <div><dt>Adds</dt><dd>One backup for adventures + worlds + heroes + prefs + libraries, with merge or replace.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -522,10 +555,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Version history + state rollback</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>SillyTavern swipes and rerolls the text; Wayfarer has no state version browser or rollback.</dd></div>
       <div><dt>Adds</dt><dd>Version browser tied to tracker snapshots; restore text and state together.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
   <td class="status"><span class="badge partial">Partial</span></td>
@@ -537,10 +571,11 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="feature">
     <div class="name">Saved hero library + portrait gallery</div>
     <div class="cat">Presentation &amp; system</div>
-    <dl class="detail">
+    <details class="detail"><summary>Now / adds</summary><dl>
       <div><dt>Now</dt><dd>One hero per campaign. ST personas/characters can supply a name/avatar, but not a reusable Wayfarer sheet.</dd></div>
       <div><dt>Adds</dt><dd>Global saved heroes with portrait/bio/stats/trackers, pick/reuse at Start, 40-hero cap.</dd></div>
     </dl>
+    </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
   <td class="status"><span class="badge missing">Missing</span></td>
@@ -568,6 +603,8 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   const pickedCount = document.getElementById('pickedCount');
   const shownCount = document.getElementById('shownCount');
   const copyBtn = document.getElementById('copy');
+  const toggleDetails = document.getElementById('toggleDetails');
+  const details = Array.from(document.querySelectorAll('details.detail'));
   const state = { q: '', layer: 'all', status: 'all', cat: 'all' };
 
   const BUNDLES = {
@@ -644,6 +681,16 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
     save();
     paintPicked();
   });
+
+  toggleDetails.addEventListener('click', () => {
+    const anyClosed = details.some(item => !item.open);
+    details.forEach(item => { item.open = anyClosed; });
+    toggleDetails.textContent = anyClosed ? 'Hide details' : 'Show details';
+  });
+
+  details.forEach(item => item.addEventListener('toggle', () => {
+    toggleDetails.textContent = details.every(entry => entry.open) ? 'Hide details' : 'Show details';
+  }));
 
   copyBtn.addEventListener('click', async () => {
     const ids = boxes.filter(box => box.checked).map(box => box.id.replace('pick-', ''));
