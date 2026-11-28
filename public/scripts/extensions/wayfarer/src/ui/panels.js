@@ -1,9 +1,37 @@
 import { esc, safeStr, truncate } from '../util.js';
 import { displayName, presentEntities } from '../entities.js';
-import { avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statGrid } from './components.js';
+import { trackerDefinitions } from '../trackers.js';
+import { threadPressure } from '../snapshot.js';
+import { avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
+
+function trackerAddForm(owner, label = 'Add tracker') {
+    return `<details class="wf-details wf-tracker-add"><summary>${icon('plus')} ${esc(label)}</summary>
+        <form class="wf-form wf-form--grid" data-wf-form="tracker-add">
+            <input type="hidden" name="owner" value="${esc(owner)}">
+            <label>Key<input name="key" placeholder="resolve" required></label>
+            <label>Label<input name="label" placeholder="Resolve"></label>
+            <label>Start<input type="number" name="start" value="100" min="0"></label>
+            <label>Max<input type="number" name="max" value="100" min="0"></label>
+            <input type="hidden" name="unlimited" value="off">
+            <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Add tracker</button></div>
+        </form>
+    </details>`;
+}
+
+function statAddForm(owner, label = 'Add stat') {
+    return `<details class="wf-details"><summary>${icon('plus')} ${esc(label)}</summary>
+        <form class="wf-form wf-form-row" data-wf-form="stat-add">
+            <input type="hidden" name="owner" value="${esc(owner)}">
+            <input name="key" placeholder="stat key" required>
+            <input type="number" name="value" value="10">
+            <button class="wf-btn" type="submit">Add stat</button>
+        </form>
+    </details>`;
+}
 
 function heroPanel(state) {
     const hero = state.hero;
+    const trackers = trackerDefinitions(state);
     const aliases = (hero.aliases || []).map(a => pill(a)).join('');
     const titles = (hero.titles || []).map(t => pill(t, 'title')).join('');
     const abilities = (hero.abilities || []).length
@@ -12,6 +40,7 @@ function heroPanel(state) {
     const conditions = (hero.conditions || []).length
         ? `<div class="wf-pills">${hero.conditions.map(c => pill(c, 'warn')).join('')}</div>`
         : '<p class="wf-muted">No conditions.</p>';
+    const xp = `<div class="wf-kv"><span>Experience</span><b>${esc(hero.xp ?? 0)} / ${esc(hero.xpMax ?? 300)}</b></div>`;
     return `
         <div class="wf-hero-card">
             ${avatarHtml(hero, { size: 'lg' })}
@@ -22,8 +51,9 @@ function heroPanel(state) {
             </div>
         </div>
         ${aliases || titles ? `<div class="wf-aka">${aliases}${titles}</div>` : ''}
-        ${barsHtml(hero)}
-        ${section('Stats', statGrid(hero) || '<p class="wf-muted">No numeric stats in this world.</p>')}
+        ${barsHtml(hero, state)}
+        ${xp}
+        ${section('Stats', statGrid(hero) || '<p class="wf-muted">No numeric stats in this world.</p>', { action: '<button class="wf-btn wf-btn--small" data-wf-action="level-up">Level up</button>' })}
         ${section('Abilities', abilities)}
         ${section('Conditions', conditions)}
         ${section('Notes', hero.notes ? `<p class="wf-prose">${esc(hero.notes)}</p>` : '<p class="wf-muted">No notes.</p>')}
@@ -34,12 +64,19 @@ function heroPanel(state) {
                 <label>Designation<input name="designation" value="${esc(hero.designation)}"></label>
                 <label>Tier<select name="tier">${['Intrinsic', 'Common', 'Extra', 'Unique', 'Ultimate'].map(t => `<option value="${esc(t)}" ${hero.tier === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
                 <label>Form<input name="form" value="${esc(hero.form)}"></label>
-                <div class="wf-form-wide">${resourceEditor(hero)}</div>
+                <label>Level<input type="number" name="level" value="${esc(hero.level || 1)}" min="1"></label>
+                <label>XP<input type="number" name="xp" value="${esc(hero.xp ?? 0)}" min="0"></label>
+                <label>XP to next<input type="number" name="xpMax" value="${esc(hero.xpMax ?? 300)}" min="1"></label>
+                <div class="wf-form-wide"><h4 class="wf-subhead">Trackers</h4>${resourceEditor(hero, { trackers })}</div>
+                <div class="wf-form-wide"><h4 class="wf-subhead">Stats</h4>${statEditor(hero)}</div>
+                <label class="wf-form-wide">Conditions <small>(comma separated)</small><input name="conditions" value="${esc((hero.conditions || []).join(', '))}"></label>
                 <label>Aliases <small>(comma separated)</small><input name="aliases" value="${esc((hero.aliases || []).join(', '))}"></label>
                 <label>Titles <small>(comma separated)</small><input name="titles" value="${esc((hero.titles || []).join(', '))}"></label>
                 <label class="wf-form-wide">Notes<textarea name="notes" rows="4">${esc(hero.notes)}</textarea></label>
                 <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save sheet</button></div>
             </form>
+            ${trackerAddForm('hero')}
+            ${statAddForm('hero')}
         </details>`;
 }
 
@@ -71,15 +108,20 @@ function mapPanel(state) {
 }
 
 function threadsPanel(state) {
+    const pressure = threadPressure(state);
     const open = (state.threads || []).filter(t => t.status === 'open');
     const closed = (state.threads || []).filter(t => t.status !== 'open').slice(-6).reverse();
-    const card = (thread, isOpen) => `
-        <article class="wf-card wf-thread ${isOpen ? '' : 'is-closed'}">
-            <div class="wf-card-head"><b>${esc(thread.title)}</b>${pill(thread.kind || 'thread', isOpen ? 'accent' : '')}</div>
-            <div class="wf-meta-line">${isOpen ? `opened ${esc(Math.max(0, (state.seq || 0) - (thread.openedSeq || 0)))} turns ago` : 'resolved'}</div>
+    const ageOf = thread => pressure.entries.find(entry => entry.thread.id === thread.id)?.age ?? Math.max(0, (state.seq || 0) - (thread.openedSeq || 0));
+    const card = (thread, isOpen) => {
+        const age = ageOf(thread);
+        const overdue = isOpen && (pressure.entries.find(entry => entry.thread.id === thread.id)?.overdue ?? false);
+        return `<article class="wf-card wf-thread ${isOpen ? '' : 'is-closed'}">
+            <div class="wf-card-head"><b>${esc(thread.title)}</b><span class="wf-pills">${pill(thread.kind || 'thread', isOpen ? 'accent' : '')}${overdue ? pill('OVERDUE', 'warn') : ''}</span></div>
+            <div class="wf-meta-line">${isOpen ? `${esc(age)} turns old` : 'resolved'}</div>
             ${quote(thread.evidence)}
             ${isOpen ? `<button class="wf-btn wf-btn--small" data-wf-action="resolve-thread" data-id="${esc(thread.id)}">Resolve</button>` : ''}
         </article>`;
+    };
     const openBody = open.length ? open.map(t => card(t, true)).join('') : empty('No open threads.', 'Threads are the promises the story has not kept yet.');
     const closedBody = closed.length ? closed.map(t => card(t, false)).join('') : '<p class="wf-muted">Nothing resolved yet.</p>';
     return `
@@ -124,6 +166,7 @@ function memoryPanel(state, view) {
 
 function castPanel(state, view) {
     const query = safeStr(view.castQuery, 80).toLowerCase();
+    const trackers = trackerDefinitions(state);
     const all = Object.values(state.cast || {});
     const shown = all.filter(e => !query || [e.name, e.designation, ...(e.aliases || [])].join(' ').toLowerCase().includes(query));
     const present = shown.filter(e => (state.present || []).includes(e.id));
@@ -131,15 +174,36 @@ function castPanel(state, view) {
     const card = entity => `<details class="wf-card wf-cast">
         <summary>
             ${avatarHtml(entity, { size: 'sm' })}
-            <span class="wf-cast-id"><b>${esc(displayName(entity))}</b><small>${esc([entity.designation, entity.tier, entity.status].filter(Boolean).join(' · '))}</small></span>
+            <span class="wf-cast-id"><b>${esc(displayName(entity))}</b><small>${esc([entity.designation, entity.level > 1 ? `Lv ${entity.level}` : '', entity.tier, entity.status].filter(Boolean).join(' · '))}</small></span>
             ${(entity.aliases || []).length ? pill(`aka ${entity.aliases[0]}`) : ''}
         </summary>
         <div class="wf-cast-body">
             ${(entity.titles || []).length ? `<div class="wf-pills">${entity.titles.map(t => pill(t, 'title')).join('')}</div>` : ''}
+            ${barsHtml(entity, state)}
+            ${statGrid(entity)}
+            ${(entity.conditions || []).length ? `<div class="wf-pills">${entity.conditions.map(c => pill(c, 'warn')).join('')}</div>` : ''}
             ${entity.notes ? `<p class="wf-prose">${esc(entity.notes)}</p>` : '<p class="wf-muted">No notes.</p>'}
             <div class="wf-form-row">
                 <button class="wf-btn wf-btn--small" data-wf-action="cast-enter" data-id="${esc(entity.id)}">${(state.present || []).includes(entity.id) ? 'Leave scene' : 'Enter scene'}</button>
             </div>
+            <details class="wf-details wf-edit"><summary>${icon('pen-to-square')} Edit character</summary>
+                <form class="wf-form wf-form--grid" data-wf-form="cast-sheet">
+                    <input type="hidden" name="id" value="${esc(entity.id)}">
+                    <label>Designation<input name="designation" value="${esc(entity.designation)}"></label>
+                    <label>Name<input name="name" value="${esc(entity.name)}"></label>
+                    <label>Tier<input name="tier" value="${esc(entity.tier)}"></label>
+                    <label>Level<input type="number" name="level" value="${esc(entity.level || 1)}" min="1"></label>
+                    <label>Status<input name="status" value="${esc(entity.status)}"></label>
+                    <label>Avatar<input name="avatar" value="${esc(entity.avatar)}" placeholder="portrait filename or URL"></label>
+                    <div class="wf-form-wide"><h4 class="wf-subhead">Trackers</h4>${resourceEditor(entity, { trackers, owner: entity.id })}</div>
+                    <div class="wf-form-wide"><h4 class="wf-subhead">Stats</h4>${statEditor(entity, { owner: entity.id })}</div>
+                    <label class="wf-form-wide">Conditions <small>(comma separated)</small><input name="conditions" value="${esc((entity.conditions || []).join(', '))}"></label>
+                    <label class="wf-form-wide">Notes<textarea name="notes" rows="3">${esc(entity.notes)}</textarea></label>
+                    <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save character</button></div>
+                </form>
+                ${trackerAddForm(entity.id, 'Add character tracker')}
+                ${statAddForm(entity.id, 'Add character stat')}
+            </details>
         </div>
     </details>`;
     const proposals = (state.proposals || []).filter(p => p.status === 'pending');
@@ -166,9 +230,36 @@ function castPanel(state, view) {
         </details>`;
 }
 
+function snapshotRow(entity, owner, label) {
+    if (!entity) return '';
+    const resources = Object.entries(entity.resources || {}).map(([key, res]) => `
+        <div class="wf-res-edit" data-snap-owner="${esc(owner)}" data-snap-kind="resource" data-snap-key="${esc(key)}">
+            <label>${esc(res.label || key)} <input type="number" name="cur" value="${esc(res.cur)}" min="0"></label>
+            <label class="wf-res-max">max <input type="number" name="max" value="${esc(res.max)}" min="0"></label>
+        </div>`).join('');
+    const stats = Object.entries(entity.stats || {}).map(([key, value]) => `
+        <div class="wf-res-edit" data-snap-owner="${esc(owner)}" data-snap-kind="stat" data-snap-key="${esc(key)}">
+            <label>${esc(key)} <input type="number" name="value" value="${esc(value)}"></label>
+        </div>`).join('');
+    return `<div class="wf-snapshot-entity"><h4>${esc(label)}</h4>${resources || '<p class="wf-muted wf-small">No trackers.</p>'}${stats}</div>`;
+}
+
+function snapshotEditor(entry) {
+    const snapshot = entry.state;
+    return `<form class="wf-form wf-snapshot-editor" data-wf-form="snapshot">
+        <input type="hidden" name="index" value="${esc(entry.index)}">
+        <p class="wf-muted wf-small">Editing the state recorded after this message. Saving updates this turn's snapshot; restore it to make it live.</p>
+        ${snapshotRow(snapshot.hero, 'hero', displayName(snapshot.hero))}
+        ${Object.values(snapshot.cast || {}).slice(0, 20).map(entity => snapshotRow(entity, entity.id, displayName(entity))).join('')}
+        <div class="wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save turn state</button><button class="wf-btn" type="button" data-wf-action="cancel-snapshot">Cancel</button></div>
+    </form>`;
+}
+
 function journalPanel(state, view) {
     const entries = (state.journal || []).slice().reverse();
     const adoption = view.adoption;
+    const snapshots = view.snapshots || [];
+    const editing = snapshots.find(entry => entry.index === view.snapshotIndex);
     const adoptionHtml = adoption ? section('Adoption review', `
         <article class="wf-card wf-adoption">
             <div class="wf-card-head"><b>${esc(adoption.label || 'Chat adopted')}</b>${pill('review', 'warn')}</div>
@@ -182,6 +273,12 @@ function journalPanel(state, view) {
         ${entry.error ? `<p class="wf-error">${esc(entry.error)}</p>` : ''}
         ${(entry.ops || []).length ? `<div class="wf-pills">${entry.ops.map(op => chipHtml({ kind: 'journal', label: op.label || op.op })).join('')}</div>` : ''}
     </article>`).join('') : empty('The journal is empty.', 'Each director pass leaves a receipt here.');
+    const timelineRows = snapshots.slice().reverse();
+    const visibleTimeline = view.timelineAll ? timelineRows : timelineRows.slice(0, 12);
+    const timeline = snapshots.length ? `<div class="wf-timeline">${visibleTimeline.map(entry => `<div class="wf-timeline-row ${editing?.index === entry.index ? 'is-active' : ''}">
+        <div><b>Turn ${esc(entry.seq)}</b><small>message ${esc(entry.index)}${entry.summary ? ` · ${esc(truncate(entry.summary, 90))}` : ''}</small></div>
+        <div class="wf-form-row"><button class="wf-btn wf-btn--small" data-wf-action="edit-snapshot" data-index="${esc(entry.index)}">Edit state</button><button class="wf-btn wf-btn--small" data-wf-action="rewind" data-index="${esc(entry.index)}">Restore</button></div>
+    </div>`).join('')}</div>${snapshots.length > 12 ? `<div class="wf-form-row"><button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="toggle-timeline">${view.timelineAll ? 'Show latest 12' : `Show all ${esc(snapshots.length)} turns`}</button></div>` : ''}` : '<p class="wf-muted wf-small">No turn snapshots yet. The first completed turn creates one.</p>';
     return `
         ${adoptionHtml}
         <div class="wf-form-row wf-form-row--split">
@@ -190,7 +287,27 @@ function journalPanel(state, view) {
             <button class="wf-btn wf-btn--small" data-wf-action="import">Import JSON</button>
             <button class="wf-btn wf-btn--small" data-wf-action="retry-director">Retry last turn</button>
         </div>
+        ${section('Timeline', timeline)}
+        ${editing ? section(`Edit turn ${editing.seq}`, snapshotEditor(editing)) : ''}
         ${body}`;
+}
+
+function trackerDefinitionForm(state, def = null) {
+    const value = def || { key: '', label: '', scope: 'hero', start: 100, max: 100, cap: 0, visible: true, header: true, locked: false, unlimited: false };
+    return `<form class="wf-form wf-form--grid" data-wf-form="tracker-def">
+        <input type="hidden" name="key" value="${esc(value.key)}">
+        <label>Key<input name="newKey" value="${esc(value.key)}" placeholder="resolve" ${def ? 'readonly' : 'required'}></label>
+        <label>Label<input name="label" value="${esc(value.label)}" placeholder="Resolve"></label>
+        <label>Scope<select name="scope"><option value="hero" ${value.scope === 'hero' ? 'selected' : ''}>hero</option><option value="npc" ${value.scope === 'npc' ? 'selected' : ''}>npc</option><option value="both" ${value.scope === 'both' ? 'selected' : ''}>both</option></select></label>
+        <label>Start / seed<input type="number" name="start" value="${esc(value.start)}" min="0"></label>
+        <label>Max<input type="number" name="max" value="${esc(value.max)}" min="0"></label>
+        <label>Cap / turn<input type="number" name="cap" value="${esc(value.cap || 0)}" min="0" title="0 means no cap"></label>
+        <label class="wf-check"><input type="checkbox" name="visible" ${value.visible !== false ? 'checked' : ''}> Visible in sheet</label>
+        <label class="wf-check"><input type="checkbox" name="header" ${value.header !== false ? 'checked' : ''}> Show in header</label>
+        <label class="wf-check"><input type="checkbox" name="locked" ${value.locked ? 'checked' : ''}> Locked to the director</label>
+        <label class="wf-check"><input type="checkbox" name="unlimited" ${value.unlimited ? 'checked' : ''}> Unlimited</label>
+        <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">${def ? 'Save tracker' : 'Add tracker'}</button>${def ? `<button class="wf-btn wf-btn--danger" type="button" data-wf-action="remove-tracker-def" data-key="${esc(def.key)}">Remove</button>` : ''}</div>
+    </form>`;
 }
 
 function settingsPanel(state, view) {
@@ -201,6 +318,9 @@ function settingsPanel(state, view) {
     const selected = profiles.find(p => p.id === settings.directorProfileId) || profiles[0];
     const profileOptions = profiles.map(p => `<option value="${esc(p.id)}" ${selected?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('');
     const active = state.active;
+    const defs = trackerDefinitions(state);
+    const definitionCards = defs.map(def => `<details class="wf-tracker-def-card"><summary><b>${esc(def.label)}</b><small>${esc(def.scope)} · ${def.unlimited ? 'unlimited' : `max ${esc(def.max)}`}${def.locked ? ' · locked' : ''}</small></summary>${trackerDefinitionForm(state, def)}</details>`).join('');
+    const trackerSection = `<p class="wf-muted wf-small">Definitions govern every sheet in their scope. Start seeds new sheets; editing a definition keeps current values, while a lower Max clamps them.</p>${definitionCards}<details class="wf-details"><summary>${icon('plus')} Add a world tracker</summary>${trackerDefinitionForm(state)}</details>`;
     return `
         ${section('Campaign', `
             <div class="wf-kv"><span>Chat</span><b>${esc(state.title || 'untitled')}</b></div>
@@ -222,6 +342,7 @@ function settingsPanel(state, view) {
             </form>
             <p class="wf-muted wf-small">Only free profiles are listed. The director defaults to OpenRouter Nemotron free; GLM Flash is never used.</p>
         `)}
+        ${section('Trackers', trackerSection)}
         ${section('Adoption', `
             <p class="wf-muted">Read the recent transcript once and build a state you can review before it touches the chat.</p>
             <button class="wf-btn" data-wf-action="adopt">Adopt this chat…</button>

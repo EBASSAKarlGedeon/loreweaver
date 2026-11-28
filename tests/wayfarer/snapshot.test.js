@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createCampaign } from '../../public/scripts/extensions/wayfarer/src/schema.js';
 import { applyOp } from '../../public/scripts/extensions/wayfarer/src/ops.js';
-import { buildInjection, findWitness, stateDigest } from '../../public/scripts/extensions/wayfarer/src/snapshot.js';
+import { buildInjection, findWitness, stateDigest, threadPressure, THREAD_DUE_TURNS } from '../../public/scripts/extensions/wayfarer/src/snapshot.js';
 
 function populated() {
     const state = createCampaign({ heroName: 'Ashrith', title: 'The Ashen Crown', worldName: 'ReVardanis' });
@@ -102,6 +102,28 @@ test('stateDigest limits cast and memory windows', () => {
     assert.equal(digest.cast[0].name, 'NPC 5');
     assert.equal(digest.memory.length, 10);
     assert.equal(digest.memory[0].text, 'Memory 2');
+});
+
+test('an overdue thread becomes deterministic story pressure without naming mechanics', () => {
+    const state = populated();
+    state.seq = THREAD_DUE_TURNS + 4;
+    state.threads[0].openedSeq = 1;
+    const pressure = threadPressure(state);
+    assert.equal(pressure.overdue.length, 1);
+    assert.equal(pressure.chosen.thread.title, 'Find the key to the shrine');
+    const { text } = buildInjection(state, { budget: 10000 });
+    assert.match(text, /OVERDUE \(11 turns\)/);
+    assert.match(text, /STORY PRESSURE: A promise is overdue/);
+    assert.match(text, /Do not name a mechanic, thread, tracker, or die/);
+    assert.equal(text.includes('d20'), false);
+});
+
+test('stateDigest carries NPC vitals and world tracker definitions', () => {
+    const state = populated();
+    const digest = stateDigest(state);
+    assert.equal(digest.world.trackers.find(def => def.key === 'hp').scope, 'both');
+    assert.equal(digest.cast[0].resources.hp.cur, 100);
+    assert.equal(digest.cast[0].resources.mp, undefined);
 });
 
 test('findWitness resolves a witness reference', () => {

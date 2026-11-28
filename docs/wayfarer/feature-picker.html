@@ -63,6 +63,7 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 .badge { display: inline-block; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; padding: 2px 6px; font-size: 10.5px; line-height: 1.35; white-space: nowrap; }
 .badge.missing { border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); background: var(--warning-surface); color: var(--warning-foreground); }
 .badge.partial { border-color: color-mix(in srgb, var(--info) 42%, var(--border)); background: var(--info-surface); color: var(--info-foreground); }
+.badge.done { border-color: color-mix(in srgb, var(--success) 42%, var(--border)); background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
 .badge.layer-backend { background: var(--code-background); color: var(--code-foreground); }
 .badge.layer-frontend { background: var(--accent-surface); color: var(--accent-surface-foreground); }
 .badge.layer-both { background: var(--secondary); color: var(--secondary-foreground); }
@@ -103,21 +104,22 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 <body>
 <header class="wf-gap-head">
 <p class="eyebrow">Wayfarer · parity audit</p>
-<h1>RPG-Engine features not ported</h1>
-<p class="dek">A selectable map of the current RPG-Engine against Wayfarer. SillyTavern basics are excluded. Tick the rows worth building; the IDs are the brief.</p>
+<h1>RPG-Engine parity map</h1>
+<p class="dek">A selectable map of the current RPG-Engine against Wayfarer. SillyTavern basics are excluded. Six Wave 1 rows are now done; the rest are the backlog. Tick the rows worth building; the IDs are the brief.</p>
 <div class="stats" id="stats">
-<span class="stat"><b>28</b> gaps</span>
-<span class="stat"><b>13</b> missing</span>
-<span class="stat"><b>15</b> partial</span>
-<span class="stat"><b>8</b> backend</span>
-<span class="stat"><b>5</b> frontend</span>
-<span class="stat"><b>15</b> both</span>
+<span class="stat"><b>28</b> features</span>
+<span class="stat"><b>6</b> done</span>
+<span class="stat"><b>10</b> missing</span>
+<span class="stat"><b>12</b> partial</span>
+<span class="stat"><b>7</b> backend</span>
+<span class="stat"><b>4</b> frontend</span>
+<span class="stat"><b>11</b> both</span>
 </div>
 </header>
 <div class="toolbar" role="search">
 <input id="search" type="search" placeholder="Search trackers, memory, map…" aria-label="Search features">
 <select id="layer" aria-label="Filter by layer"><option value="all">All layers</option><option value="Backend">Backend</option><option value="Frontend">Frontend</option><option value="Both">Both</option></select>
-<select id="status" aria-label="Filter by status"><option value="all">All statuses</option><option value="Missing">Missing</option><option value="Partial">Partial</option></select>
+<select id="status" aria-label="Filter by status"><option value="all">All statuses</option><option value="Done">Done</option><option value="Missing">Missing</option><option value="Partial">Partial</option></select>
 <select id="cat" aria-label="Filter by domain"><option value="all">All domains</option><option value="Trackers">Trackers</option><option value="Resolution">Resolution</option><option value="Memory">Memory &amp; NPCs</option><option value="World">World &amp; lore</option><option value="Presentation">Presentation</option></select>
 <div class="bulk"><span class="bulk-label">Bundles</span>
 <button class="btn btn--quiet" type="button" data-bundle="tracker">+ Tracker</button>
@@ -133,20 +135,20 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 <colgroup><col class="c-pick"><col class="c-id"><col><col class="c-layer"><col class="c-status"><col class="c-size"></colgroup>
 <thead><tr><th aria-label="Pick"></th><th>ID</th><th>Feature / gap</th><th>Layer</th><th>Status</th><th>Size</th></tr></thead>
 <tbody>
-<tr data-id="T01" data-cat="Trackers" data-layer="Both" data-status="Missing">
+<tr data-id="T01" data-cat="Trackers" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T01" aria-label="Pick Custom tracker definitions"></td>
   <td class="id"><label for="pick-T01"><code>T01</code></label></td>
   <td class="feature">
     <div class="name">Custom tracker definitions</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Tier and d20 give fixed HP/MP bars; freeform gives none. Labels, count, visibility and modes are fixed.</dd></div>
-      <div><dt>Adds</dt><dd>World-level tracker definitions: add/remove/rename, start/max, header/hero visibility, hidden, locked/unlimited.</dd></div>
+      <div><dt>Now</dt><dd>World definitions carry key/label/scope/start/max, visible/header, locked, unlimited and per-op cap. Settings edits the table; removal records a per-sheet opt-out.</dd></div>
+      <div><dt>Open</dt><dd>Formulas and semantic role bindings (T02).</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
 <tr data-id="T02" data-cat="Trackers" data-layer="Backend" data-status="Missing">
@@ -165,68 +167,68 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge missing">Missing</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="T03" data-cat="Trackers" data-layer="Both" data-status="Missing">
+<tr data-id="T03" data-cat="Trackers" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T03" aria-label="Pick NPC trackers"></td>
   <td class="id"><label for="pick-T03"><code>T03</code></label></td>
   <td class="feature">
     <div class="name">NPC trackers</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Entities carry dormant resources/stats fields. Cast never renders them and no cast.resource op exists.</dd></div>
-      <div><dt>Adds</dt><dd>Per-NPC tracker sets, trigger defaults, per-turn caps, off-screen values, and owner-labelled receipts.</dd></div>
+      <div><dt>Now</dt><dd>Cast cards render HP plus local/shared trackers; each NPC has a sheet editor. cast.resource/cast.stat resolve by id/name/alias and label receipts with the owner.</dd></div>
+      <div><dt>Open</dt><dd>Per-NPC trigger defaults and off-screen life remain M04.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="T04" data-cat="Trackers" data-layer="Backend" data-status="Missing">
+<tr data-id="T04" data-cat="Trackers" data-layer="Backend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T04" aria-label="Pick Per-message snapshots + rewind"></td>
   <td class="id"><label for="pick-T04"><code>T04</code></label></td>
   <td class="feature">
     <div class="name">Per-message snapshots + rewind</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Receipts hold display chips only; live state is one object; editing marks the timeline dirty and rebuilds later.</dd></div>
-      <div><dt>Adds</dt><dd>afterTrackers on each GM message, live state derived from the timeline, exact edit/delete/reroll/version rewind.</dd></div>
+      <div><dt>Now</dt><dd>Every completed pass stores a full normalized state snapshot in message.extra.wayfarer. Edit/swipe/delete restores the previous snapshot, trims later receipts, and re-runs the turn. Journal edits and restores snapshots.</dd></div>
+      <div><dt>Open</dt><dd>Message-version branching stays ST-native.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="T05" data-cat="Trackers" data-layer="Frontend" data-status="Partial">
+<tr data-id="T05" data-cat="Trackers" data-layer="Frontend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T05" aria-label="Pick Tracker bar + editors"></td>
   <td class="id"><label for="pick-T05"><code>T05</code></label></td>
   <td class="feature">
     <div class="name">Tracker bar + editors</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Hero panel has bars and Edit sheet changes current/max of existing resources only. No NPC or message editor.</dd></div>
-      <div><dt>Adds</dt><dd>Generic bar with visibility modes, add/edit trackers, stats and conditions, NPC editor, per-message tracker editor.</dd></div>
+      <div><dt>Now</dt><dd>Bars honor visible/header/locked/unlimited. Hero and NPC sheets add/remove trackers and stats and edit level/XP/conditions/avatar. Journal edits per-turn trackers.</dd></div>
+      <div><dt>Open</dt><dd>None in this row.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="T06" data-cat="Trackers" data-layer="Both" data-status="Partial">
+<tr data-id="T06" data-cat="Trackers" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T06" aria-label="Pick Hero stat economy"></td>
   <td class="id"><label for="pick-T06"><code>T06</code></label></td>
   <td class="feature">
     <div class="name">Hero stat economy</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>d20 stats are displayed; the director can change them through hero.stat. There is no player-owned economy.</dd></div>
-      <div><dt>Adds</dt><dd>Point-buy, free build, level-up points, spending floors/save, and an optional no-critical-failure rule.</dd></div>
+      <div><dt>Now</dt><dd>Free-build stats, XP/level, automatic XP level-up with remainder, and a manual Level up action.</dd></div>
+      <div><dt>Open</dt><dd>Point-buy, spending floors/save, and creation-wizard budgets (W04).</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
 <tr data-id="T07" data-cat="Trackers" data-layer="Both" data-status="Partial">
@@ -293,20 +295,20 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge partial">Partial</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="R04" data-cat="Resolution" data-layer="Both" data-status="Partial">
+<tr data-id="R04" data-cat="Resolution" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-R04" aria-label="Pick Thread pressure"></td>
   <td class="id"><label for="pick-R04"><code>R04</code></label></td>
   <td class="feature">
     <div class="name">Thread pressure</div>
     <div class="cat">Resolution &amp; story rails</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Threads can be opened and resolved with a label and notes; they do not age or force themselves back in.</dd></div>
-      <div><dt>Adds</dt><dd>Planted turn, age, OVERDUE state, and a d20 resurfacing directive on the next turn.</dd></div>
+      <div><dt>Now</dt><dd>Threads record opened turn and age; at eight turns they show OVERDUE. A deterministic d20 selects one and injects a fiction-only resurfacing directive.</dd></div>
+      <div><dt>Open</dt><dd>None in this row.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">S</span></td>
 </tr>
 <tr data-id="R05" data-cat="Resolution" data-layer="Both" data-status="Missing">
@@ -608,8 +610,8 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   const state = { q: '', layer: 'all', status: 'all', cat: 'all' };
 
   const BUNDLES = {
-    tracker: ['T01', 'T02', 'T03', 'T04', 'T05'],
-    consequence: ['T06', 'T07', 'R01', 'R02'],
+    tracker: ['T02'],
+    consequence: ['T07', 'R01', 'R02'],
     continuity: ['M01', 'M02', 'M03', 'M04', 'W01'],
     world: ['W03', 'W04', 'W05', 'W02']
   };

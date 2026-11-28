@@ -15,6 +15,11 @@ and no state block pasted into the prompt by the player. The chat stays the chat
 - Opt-in per chat. A chat with no campaign is left alone.
 - State lives in `chatMetadata.wayfarer`; per-turn receipts live in `message.extra.wayfarer`.
 - One director pass after a completed AI turn, with one strict JSON repair fallback.
+- Trackers are campaign definitions: name, scope, start/max, visibility, HUD flag, lock, unlimited mode, and a
+  per-op cap. HP is shared by the hero and cast; other template bars start hero-only. Any NPC can carry a
+  private tracker added from its sheet.
+- Each completed turn stores a full state snapshot in the message receipt, so editing, swiping, deleting, or
+  rewinding a turn restores the exact ledger of the previous turn instead of guessing from transcript text.
 - Prose stays fiction. Exact vitals remain in the private prompt and in the UI; a turn's tracker changes
   appear only as separate echo chips with signed deltas.
 - Only free Connection Manager profiles are listed; the default is OpenRouter Nemotron free.
@@ -53,8 +58,14 @@ If no free profile is found, Settings shows the reason and the Start/Director co
 
 ### Edit the hero
 
-Open **Hero** and expand **Edit sheet**. Name, designation, tier, form, resources, aliases, titles, and notes
-are editable. Resource values are clamped to their maximum. Saving writes state immediately.
+Open **Hero** and expand **Edit sheet**. Name, designation, tier, form, level, XP, resources, stats,
+conditions, aliases, titles, and notes are editable. **Add tracker** and **Add stat** create rows without leaving
+the sheet. Resource values are clamped to their maximum; a locked or unlimited tracker keeps its own rules.
+Saving writes state immediately.
+
+Cast members use the same editor from **Cast**. An NPC can carry shared trackers (HP) plus trackers added only
+to that character. **Level up** on the Hero panel raises level, resets XP, and grows the next-level threshold;
+the director can also award XP through `hero.xp`.
 
 ### Run a turn
 
@@ -72,16 +83,44 @@ fiction only, never stat names, numbers, checks, rolls, or status headers. Resou
 delta from the previous value, so the echo under the message can show `HP 96/100 −4` without the prose ever
 mentioning HP. The interface shows mechanics; the story does not.
 
+### Trackers
+
+**Settings -> Trackers** defines the campaign-wide list. Each definition has a stable key, display label,
+scope (`hero`, `npc`, or `both`), starting value, maximum, and optional flags:
+
+- **Visible**: show the bar on sheets. A hidden tracker can still be in the HUD if **Header** is on.
+- **Header**: show the bar in the HUD above the chat.
+- **Locked**: the director cannot change it; the manual sheet editor can.
+- **Unlimited**: display the current value without a ceiling.
+- **Cap**: maximum absolute delta the director may apply in one op; `0` means no cap.
+
+Removing a definition removes its rows everywhere and records an opt-out so normalization does not recreate
+it. Saving the definition again clears that opt-out. A tracker added to one NPC is local to that NPC and never
+promotes itself into the world table.
+
+### Timeline and rewind
+
+Every completed director pass writes a full snapshot to the assistant message's `extra.wayfarer.snapshot`.
+The Journal **Timeline** lists the latest twelve snapshots and expands to the full history on demand.
+**Edit state** opens a per-turn tracker/stat editor; **Restore** rewinds the live ledger to that turn and removes
+later receipts while leaving the messages in the chat. When a bookkept message is edited, swiped, or deleted,
+Wayfarer restores the nearest earlier snapshot, trims later
+receipts, and replays the affected turn plus up to seven later assistant turns. A longer tail marks the timeline
+dirty and rebuilds from the transcript on the next turn. Chats created before snapshots existed use the same
+bounded rebuild.
+
 ### Panels
 
-- **Hero**: current sheet, resources, abilities, conditions, notes, edit form.
+- **Hero**: current sheet, resources, stats, XP, abilities, conditions, notes, edit form.
 - **Map**: pins with coordinates, region, status, and notes; add a place manually.
 - **Threads**: open and resolved quests/threads; open or resolve manually.
 - **Memory**: All / Ledger / Notes / Archived views, witness labels, manual record form, archive action.
-- **Cast**: present and absent entities, search, add cast, merge two entries.
-- **Journal**: adoption review, turn receipts, op chips, retry, export/import.
-- **Settings**: campaign summary, end campaign, director profile, automation toggles, injection budget,
-  op/memory caps, adoption, data tools, build/profile footer.
+- **Cast**: present and absent entities, search, add cast, merge two entries; each card has trackers, stats,
+  level, conditions, avatar, and its own sheet editor.
+- **Journal**: adoption review, Timeline snapshots with restore/edit, turn receipts, op chips, retry,
+  export/import.
+- **Settings**: campaign summary, world tracker definitions, end campaign, director profile, automation toggles,
+  injection budget, op/memory caps, adoption, data tools, build/profile footer.
 - **Start**: create or replace a campaign.
 
 ### End a campaign
@@ -102,7 +141,8 @@ scope for this version.
 
 - Campaign state is stored in the chat's metadata (`chatMetadata.wayfarer`), so it travels with that chat
   and does not become global state.
-- Per-message receipts are stored in `message.extra.wayfarer`.
+- Per-message receipts and full turn snapshots are stored in `message.extra.wayfarer`; the snapshot is what
+  makes rewind exact.
 - Director call logs and prompts are not persisted by Wayfarer. The Journal keeps only the applied summary
   and chip labels.
 - The selected Connection Manager profile receives the transcript excerpt and state digest. Choose a profile
@@ -116,7 +156,10 @@ scope for this version.
 - One director call per completed turn; the only extra call is the strict repair attempt.
 - No pre-call referee. Safety and continuity are enforced by the prompt contract, schema validation,
   evidence gates, and the review UI.
-- No automatic undo of a completed turn. Use export/import and the Journal retry path.
+- Rewind restores Wayfarer state and removes later receipts; it does not delete or rewrite chat messages.
+  Regenerate or edit the chat from the restored turn.
+- Snapshots live in message metadata, so deleting a message also removes that turn's snapshot. The previous
+  snapshot remains the recovery point.
 - Adoption is raw-chat only; no RPG-Engine file import yet.
 
 ## Development
@@ -127,8 +170,9 @@ npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet
 ```
 
 The test suite uses `node:test` and `jsdom`; it does not need a browser or network. The review screenshots in
-`docs/wayfarer/reviews/` were captured from the separate `Loreweaver-rpg` test checkout at 1440x900,
-728x900, and 375x800, dark and simulated light.
+`docs/wayfarer/reviews/` were captured from the separate `Loreweaver-rpg` test checkout. The 22 baseline
+captures cover 1440x900, 728x900, and 375x800 in dark and simulated light; the seven `wave1-*` captures record
+the final tracker, timeline and mobile layouts at 1440x1800 and 500x1800 in dark.
 
 The RPG-Engine parity audit is in [`RPG-ENGINE-GAP.md`](RPG-ENGINE-GAP.md); [`feature-picker.html`](feature-picker.html)
 is the same table as a selectable picker.

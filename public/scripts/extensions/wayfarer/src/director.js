@@ -17,12 +17,15 @@ Allowed ops (use only these):
 - {"op":"hero.resource","key":"hp","delta":-3,"evidence":""} or {"op":"hero.resource","key":"hp","set":10,"evidence":""}
 - {"op":"hero.tier","to":"Extra","evidence":""}
 - {"op":"hero.level","delta":1,"evidence":""}
+- {"op":"hero.xp","delta":25,"evidence":""} or {"op":"hero.xp","set":250,"xpMax":300,"evidence":""}
 - {"op":"hero.stat","key":"might","delta":1,"evidence":""}
 - {"op":"hero.ability","name":"","text":"","evidence":""}
 - {"op":"hero.condition","name":"","remove":false,"evidence":""}
 - {"op":"name.grant","entity":"<id, name, alias, or designation>","name":"","aliases":[],"titles":[],"ritual":false,"being":"person|monster","evidence":""}
 - {"op":"cast.meet","designation":"","name":"","kind":"npc|creature|faction","tier":"","notes":"","evidence":""}
-- {"op":"cast.update","id":"","status":"","tier":"","notes":"","evidence":""}
+- {"op":"cast.update","id":"","status":"","tier":"","level":1,"notes":"","evidence":""}
+- {"op":"cast.resource","id":"","key":"hp","delta":-3,"evidence":""} or {"op":"cast.resource","id":"","key":"hp","set":10,"evidence":""}
+- {"op":"cast.stat","id":"","key":"wits","delta":1,"evidence":""}
 - {"op":"cast.leave","id":"","status":"absent","evidence":""}
 - {"op":"thread.open","title":"","kind":"quest|threat|mystery|bond|debt","evidence":""}
 - {"op":"thread.resolve","id":"","evidence":""}
@@ -37,6 +40,7 @@ Hard rules:
 - In a ritual world (world.ritualRequired), a monster's true name requires "ritual": true and evidence of the naming act. Otherwise leave it unnamed and use its designation.
 - If a name already belongs to someone else, do not silently reuse it.
 - Do not create a cast member who was only mentioned; they must appear or act.
+- Use only tracker keys present in CURRENT STATE. Change an NPC with cast.resource/cast.stat; never invent a new tracker.
 - Prefer fewer, stronger ops. Maximum ${OP_LIMIT} ops.
 - Keep every string under 400 characters. Keep the summary under 400 characters.
 - The summary is continuity data, not prose. Do not put HP/MP, stamina, levels, exp, coins, tracker names, or any other game terms in it. Describe the fictional change.
@@ -127,6 +131,8 @@ function normalizeDirectorOp(raw) {
     if (op === 'name.grant' && !next.entity) next.entity = safeStr(next.who || next.target || next.character, 120);
     if (!next.description && next.why) next.description = safeStr(next.why, 400);
     if (op === 'hero.resource' && !next.key) next.key = 'hp';
+    if ((op === 'cast.resource' || op === 'cast.stat') && !next.id) next.id = safeStr(next.who || next.target || next.character || next.npc || next.name || next.entity, 120);
+    if (op === 'hero.stat' && !next.key) next.key = safeStr(next.stat || next.name, 40);
     return next;
 }
 

@@ -9,6 +9,8 @@ import { buildInjection } from './src/snapshot.js';
 import { runDirector, summarizeOps } from './src/director.js';
 import { runAdoption } from './src/adopt.js';
 import { findEntity, grantName, mergeEntities } from './src/entities.js';
+import { addEntityTracker, removeTrackerDefinition, saveTrackerDefinition, seedEntityTrackers, trackerAppliesTo, trackerDef } from './src/trackers.js';
+import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
 import { echoHtml } from './src/ui/components.js';
@@ -26,6 +28,7 @@ let view = {
     error: '',
     memoryFilter: 'all',
     castQuery: '',
+    snapshotIndex: -1,
     adoption: null,
     characterName: '',
     userName: '',
@@ -158,7 +161,8 @@ function renderHeader() {
 
 function renderDock() {
     if (!dom.dock) return;
-    dom.dock.innerHTML = dockHtml(state, { ...view, settings, profiles: profiles() });
+    const snapshots = snapshotEntries(ctx().chat || []);
+    dom.dock.innerHTML = dockHtml(state, { ...view, settings, profiles: profiles(), snapshots });
 }
 
 function render() {
@@ -204,9 +208,13 @@ function lastAssistantIndex() {
 
 function messageExtra(message) {
     if (!message) return {};
-    if (!message.extra || typeof message.extra !== 'string') return message.extra || (message.extra = {});
+    if (!message.extra || typeof message.extra !== 'string') {
+        if (!message.extra || typeof message.extra !== 'object') message.extra = {};
+        return message.extra;
+    }
     try {
-        message.extra = JSON.parse(message.extra);
+        const parsed = JSON.parse(message.extra);
+        message.extra = parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
         message.extra = {};
     }
@@ -217,7 +225,7 @@ function addEcho(index) {
     if (!settings.showEchoes) return;
     const chat = ctx().chat || [];
     const message = chat[index];
-    const entry = message?.extra?.wayfarer;
+    const entry = message?.extra ? messageExtra(message).wayfarer : null;
     if (!entry) return;
     const block = document.querySelector(`#chat .mes[mesid="${index}"] .mes_block`);
     if (!block) return;
@@ -243,14 +251,27 @@ function addAllEchoes() {
     }
 }
 
+function clearEcho(index) {
+    document.querySelector(`#chat .mes[mesid="${index}"] .wf-echo`)?.remove();
+}
+
+function removeEchoesAfter(index) {
+    for (const node of document.querySelectorAll('#chat .mes[mesid]')) {
+        const id = Number(node.getAttribute('mesid'));
+        if (Number.isFinite(id) && id > index) node.querySelector('.wf-echo')?.remove();
+    }
+}
+
+// Fallback for old chats that predate per-message snapshots. The next director
+// pass rebuilds a bounded slice instead of pretending the state was exact.
 function markTimelineDirty(index, reason) {
     if (!state.active) return;
     if (index > state.lastMessageIndex) return;
     state.timelineDirty = true;
     const message = (ctx().chat || [])[index];
-    if (message?.extra?.wayfarer) {
+    if (message && messageExtra(message).wayfarer) {
         delete message.extra.wayfarer;
-        document.querySelector(`#chat .mes[mesid="${index}"] .wf-echo`)?.remove();
+        clearEcho(index);
         saveChatSoon();
     }
     saveState();
@@ -258,21 +279,90 @@ function markTimelineDirty(index, reason) {
     toast(`Timeline ${reason}. Wayfarer will rebuild on the next turn.`, 'warn');
 }
 
-const scheduledTurn = debounce((index) => {
-    runTurn(index).catch(error => console.error(LOG, error));
-}, 650);
-
-function scheduleTurn(index) {
-    if (!state.active || !settings.autoDirector) return;
-    if (view.busy) {
-        setTimeout(() => scheduleTurn(index), 900);
+function restoreToTurn(index) {
+    const chat = ctx().chat || [];
+    const entry = snapshotEntries(chat).find(item => item.index === Number(index));
+    if (!entry) {
+        toast('No snapshot is stored at that turn.', 'danger');
         return;
     }
-    scheduledTurn(index);
+    if (!window.confirm(`Restore the ledger to turn ${entry.seq}? Later messages stay in the chat; their receipts are removed.`)) return;
+    state = restoreSnapshot(entry);
+    trimSnapshotsAfter(chat, entry.index);
+    removeEchoesAfter(entry.index);
+    view.snapshotIndex = -1;
+    saveState({ immediate: true });
+    saveChatSoon();
+    render();
+    addAllEchoes();
+    toast(`Ledger restored to turn ${entry.seq}. Regenerate from here.`, 'warn');
 }
 
-async function runTurn(index) {
-    if (!state.active || view.busy) return;
+async function repairTimeline(index, reason, expectedState = state) {
+    if (expectedState !== state || !state.active) return;
+    if (view.busy) {
+        setTimeout(() => repairTimeline(index, reason, expectedState), 900);
+        return;
+    }
+    const chat = ctx().chat || [];
+    const target = chat[index]?.is_user ? index + 1 : index;
+    const previous = findSnapshotBefore(chat, target);
+    if (!previous) {
+        markTimelineDirty(index, reason);
+        return;
+    }
+    state = restoreSnapshot(previous);
+    trimSnapshotsAfter(chat, previous.index);
+    removeEchoesAfter(previous.index);
+    view.snapshotIndex = -1;
+    saveState({ immediate: true });
+    saveChatSoon();
+    render();
+    addAllEchoes();
+    const pending = [];
+    for (let i = target; i < chat.length; i++) {
+        const message = chat[i];
+        if (message && !message.is_user && !message.is_system) pending.push(i);
+    }
+    if (!pending.length) {
+        toast(`Timeline ${reason}; ledger rewound to turn ${previous.seq}.`, 'warn');
+        return;
+    }
+    // Replay every later assistant turn so a mid-chat edit does not leave a
+    // stale tail. A long tail is cheaper to rebuild from the transcript than to
+    // replay op by op; the next turn does that rebuild.
+    if (pending.length > 8) {
+        state.timelineDirty = true;
+        saveState();
+        render();
+        toast(`Timeline ${reason}. The tail is long; it will rebuild on the next turn.`, 'warn');
+        return;
+    }
+    for (const i of pending) {
+        await runTurn(i);
+        if (!state.active || state.lastMessageIndex !== i) break;
+    }
+}
+
+const scheduledRepair = debounce((index, reason, expectedState) => {
+    repairTimeline(index, reason, expectedState).catch(error => console.error(LOG, error));
+}, 750);
+
+const scheduledTurn = debounce((index, expectedState) => {
+    runTurn(index, expectedState).catch(error => console.error(LOG, error));
+}, 650);
+
+function scheduleTurn(index, expectedState = state) {
+    if (expectedState !== state || !state.active || !settings.autoDirector) return;
+    if (view.busy) {
+        setTimeout(() => scheduleTurn(index, expectedState), 900);
+        return;
+    }
+    scheduledTurn(index, expectedState);
+}
+
+async function runTurn(index, expectedState = state) {
+    if (expectedState !== state || !state.active || view.busy) return;
     const runState = state;
     const c = ctx();
     const chat = c.chat || [];
@@ -282,7 +372,7 @@ async function runTurn(index) {
         await rebuildTimeline(index);
         return;
     }
-    if (state.lastMessageIndex >= index && message.extra?.wayfarer?.seq) return;
+    if (state.lastMessageIndex >= index && messageExtra(message).wayfarer?.seq) return;
 
     const profileId = resolveProfileId();
     if (!profileId) {
@@ -348,6 +438,7 @@ async function runTurn(index) {
             mode: 'turn',
         });
         if (state.journal.length > 200) state.journal = state.journal.slice(-200);
+        attachSnapshot(message, state, index);
         saveState({ immediate: true });
         await Promise.resolve(c.saveChat?.()).catch(() => {});
         addEcho(index);
@@ -369,6 +460,7 @@ async function runTurn(index) {
             mode: 'turn',
         });
         if (state.journal.length > 200) state.journal = state.journal.slice(-200);
+        attachSnapshot(message, state, index);
         view.error = messageText;
         saveState({ immediate: true });
         await Promise.resolve(c.saveChat?.()).catch(() => {});
@@ -402,6 +494,8 @@ async function rebuildTimeline(index) {
         state = preview.state;
         state.timelineDirty = false;
         state.lastMessageIndex = index;
+        const rebuilt = (ctx().chat || [])[index];
+        if (rebuilt) attachSnapshot(rebuilt, state, index);
         state.adoption = {
             mode: 'rebuild',
             at: new Date().toISOString(),
@@ -593,6 +687,10 @@ function handleForm(form) {
             hero.tier = safeStr(data.tier || hero.tier, 40);
             hero.form = safeStr(data.form, 120);
             hero.notes = safeStr(data.notes, 2000);
+            hero.level = Math.max(1, safeInt(data.level, hero.level || 1));
+            hero.xp = Math.max(0, safeInt(data.xp, hero.xp ?? 0));
+            hero.xpMax = Math.max(1, safeInt(data.xpMax, hero.xpMax || 300));
+            hero.conditions = safeStr(data.conditions, 500).split(',').map(x => x.trim()).filter(Boolean);
             hero.aliases = safeStr(data.aliases, 500).split(',').map(x => x.trim()).filter(Boolean);
             hero.titles = safeStr(data.titles, 500).split(',').map(x => x.trim()).filter(Boolean);
             for (const row of form.querySelectorAll('[data-res]')) {
@@ -600,11 +698,176 @@ function handleForm(form) {
                 if (!hero.resources[key]) hero.resources[key] = { label: key.toUpperCase(), cur: 0, max: 100 };
                 hero.resources[key].cur = safeInt(data[`res_${key}`], hero.resources[key].cur);
                 hero.resources[key].max = Math.max(0, safeInt(data[`resmax_${key}`], hero.resources[key].max));
-                hero.resources[key].cur = clamp(hero.resources[key].cur, 0, hero.resources[key].max);
+                if (trackerDef(state, key)?.unlimited) {
+                    hero.resources[key].unlimited = true;
+                    hero.resources[key].cur = Math.max(0, hero.resources[key].cur);
+                } else {
+                    delete hero.resources[key].unlimited;
+                    hero.resources[key].cur = clamp(hero.resources[key].cur, 0, hero.resources[key].max);
+                }
             }
+            const stats = {};
+            for (const row of form.querySelectorAll('[data-stat]')) {
+                const key = row.dataset.stat;
+                stats[key] = safeInt(data[`stat_${key}`], 0);
+            }
+            hero.stats = stats;
             saveState();
             render();
             toast('Hero sheet saved.');
+            break;
+        }
+        case 'cast-sheet': {
+            const entity = state.cast[safeStr(data.id, 80)];
+            if (!entity) {
+                toast('That cast member is gone.', 'danger');
+                break;
+            }
+            entity.designation = safeStr(data.designation || entity.designation, 120);
+            entity.name = safeStr(data.name, 120);
+            entity.tier = safeStr(data.tier || entity.tier, 40);
+            entity.level = Math.max(1, safeInt(data.level, entity.level || 1));
+            entity.status = safeStr(data.status || entity.status, 40);
+            entity.avatar = safeStr(data.avatar, 500);
+            entity.notes = safeStr(data.notes, 2000);
+            entity.conditions = safeStr(data.conditions, 500).split(',').map(x => x.trim()).filter(Boolean);
+            for (const row of form.querySelectorAll('[data-res]')) {
+                const key = row.dataset.res;
+                if (!entity.resources[key]) entity.resources[key] = { label: key.toUpperCase(), cur: 0, max: 100 };
+                entity.resources[key].cur = safeInt(data[`res_${key}`], entity.resources[key].cur);
+                entity.resources[key].max = Math.max(0, safeInt(data[`resmax_${key}`], entity.resources[key].max));
+                if (trackerDef(state, key)?.unlimited) {
+                    entity.resources[key].unlimited = true;
+                    entity.resources[key].cur = Math.max(0, entity.resources[key].cur);
+                } else {
+                    delete entity.resources[key].unlimited;
+                    entity.resources[key].cur = clamp(entity.resources[key].cur, 0, entity.resources[key].max);
+                }
+            }
+            const stats = {};
+            for (const row of form.querySelectorAll('[data-stat]')) {
+                const key = row.dataset.stat;
+                stats[key] = safeInt(data[`stat_${key}`], 0);
+            }
+            entity.stats = stats;
+            saveState();
+            render();
+            toast('Character saved.');
+            break;
+        }
+        case 'tracker-add': {
+            const owner = safeStr(data.owner, 80);
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            if (!entity) break;
+            const key = safeStr(data.key || data.label, 40);
+            if (!key) {
+                toast('A tracker needs a key.', 'danger');
+                break;
+            }
+            const added = addEntityTracker(state, entity, {
+                key,
+                label: safeStr(data.label || key, 24),
+                start: safeInt(data.start, 100),
+                max: safeInt(data.max, 100),
+                visible: true,
+                header: entity.kind === 'hero',
+            });
+            if (added?.error) {
+                toast(added.error, 'danger');
+                break;
+            }
+            saveState();
+            render();
+            toast('Tracker added.');
+            break;
+        }
+        case 'stat-add': {
+            const owner = safeStr(data.owner, 80);
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            const key = safeStr(data.key, 40).toLowerCase();
+            if (!entity || !key) break;
+            entity.stats[key] = safeInt(data.value, 10);
+            saveState();
+            render();
+            toast('Stat added.');
+            break;
+        }
+        case 'tracker-def': {
+            const key = safeStr(data.key || data.newKey, 40);
+            if (!key) {
+                toast('A tracker needs a key.', 'danger');
+                break;
+            }
+            const scope = safeStr(data.scope || 'hero', 10);
+            const previous = trackerDef(state, key);
+            if (previous && previous.scope !== scope) {
+                const lost = [state.hero, ...Object.values(state.cast || {})]
+                    .filter(entity => entity?.resources?.[previous.key] && !trackerAppliesTo({ ...previous, scope }, entity));
+                if (lost.length && !window.confirm(`Changing scope removes ${previous.label} from ${lost.length} sheet${lost.length === 1 ? '' : 's'}. Continue?`)) break;
+            }
+            saveTrackerDefinition(state, {
+                key,
+                label: safeStr(data.label || key, 24),
+                scope,
+                start: safeInt(data.start, 100),
+                max: safeInt(data.max, 100),
+                cap: safeInt(data.cap, 0),
+                visible: data.visible === 'on',
+                header: data.header === 'on',
+                locked: data.locked === 'on',
+                unlimited: data.unlimited === 'on',
+            });
+            saveState();
+            render();
+            toast('Tracker definition saved.');
+            break;
+        }
+        case 'snapshot': {
+            const index = safeInt(data.index, -1);
+            const chat = ctx().chat || [];
+            const entry = snapshotEntries(chat).find(item => item.index === index);
+            if (!entry) {
+                toast('That turn snapshot is gone.', 'danger');
+                break;
+            }
+            const next = JSON.parse(JSON.stringify(entry.state));
+            for (const row of form.querySelectorAll('[data-snap-owner]')) {
+                const owner = row.dataset.snapOwner;
+                const entity = owner === 'hero' ? next.hero : next.cast?.[owner];
+                if (!entity) continue;
+                const kind = row.dataset.snapKind;
+                const key = row.dataset.snapKey;
+                if (kind === 'resource' && entity.resources?.[key]) {
+                    const res = entity.resources[key];
+                    const max = Math.max(0, safeInt(row.querySelector('[name="max"]')?.value, res.max));
+                    res.max = max;
+                    const cur = safeInt(row.querySelector('[name="cur"]')?.value, res.cur);
+                    if (trackerDef(next, key)?.unlimited) {
+                        res.unlimited = true;
+                        res.cur = Math.max(0, cur);
+                    } else {
+                        delete res.unlimited;
+                        res.cur = clamp(cur, 0, max);
+                    }
+                } else if (kind === 'stat') {
+                    entity.stats[key] = safeInt(row.querySelector('[name="value"]')?.value, entity.stats[key] || 0);
+                }
+            }
+            if (entry.message) attachSnapshot(entry.message, next, index);
+            else {
+                entry.snapshot.state = next;
+                entry.snapshot.seq = Math.max(0, safeInt(entry.snapshot.seq, entry.seq));
+            }
+            if (index === state.lastMessageIndex) {
+                state = normalizeState(next);
+                state.lastMessageIndex = index;
+                state.timelineDirty = false;
+            }
+            saveState({ immediate: true });
+            saveChatSoon();
+            view.snapshotIndex = -1;
+            render();
+            toast(index === state.lastMessageIndex ? 'Turn snapshot saved and applied.' : 'Turn snapshot saved. Restore it to apply.');
             break;
         }
         case 'pin': {
@@ -670,6 +933,7 @@ function handleForm(form) {
             entity.lastSeq = state.seq;
             entity.status = 'present';
             entity.met = true;
+            seedEntityTrackers(state, entity);
             state.cast[entity.id] = entity;
             if (!state.present.includes(entity.id)) state.present.push(entity.id);
             saveState();
@@ -769,6 +1033,65 @@ function handleAction(action, target) {
             }
             break;
         }
+        case 'level-up': {
+            state.hero.level = Math.max(1, state.hero.level || 1) + 1;
+            state.hero.xp = 0;
+            state.hero.xpMax = Math.max(state.hero.level * 100, Math.round((state.hero.xpMax || 300) * 1.25));
+            saveState();
+            render();
+            toast(`Level ${state.hero.level}.`);
+            break;
+        }
+        case 'remove-resource':
+        case 'remove-npc-resource': {
+            const owner = target.dataset.id || (action === 'remove-resource' ? 'hero' : '');
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            if (!entity) break;
+            const key = target.dataset.key;
+            if (!window.confirm(`Remove ${entity.resources[key]?.label || key} from this sheet?`)) break;
+            delete entity.resources[key];
+            entity.trackerOptOut = [...new Set([...(entity.trackerOptOut || []), key])];
+            saveState();
+            render();
+            toast('Tracker removed from this sheet.');
+            break;
+        }
+        case 'remove-stat':
+        case 'remove-npc-stat': {
+            const owner = target.dataset.id || (action === 'remove-stat' ? 'hero' : '');
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            if (!entity) break;
+            delete entity.stats[target.dataset.key];
+            saveState();
+            render();
+            toast('Stat removed.');
+            break;
+        }
+        case 'remove-tracker-def': {
+            if (!window.confirm('Remove this tracker from every sheet?')) break;
+            removeTrackerDefinition(state, target.dataset.key);
+            saveState();
+            render();
+            toast('Tracker definition removed.');
+            break;
+        }
+        case 'toggle-timeline':
+            view.timelineAll = !view.timelineAll;
+            render();
+            break;
+        case 'edit-snapshot':
+            view.tab = 'journal';
+            view.dockOpen = true;
+            view.snapshotIndex = safeInt(target.dataset.index, -1);
+            render();
+            break;
+        case 'cancel-snapshot':
+            view.snapshotIndex = -1;
+            render();
+            break;
+        case 'rewind':
+            restoreToTurn(safeInt(target.dataset.index, -1));
+            break;
         case 'confirm-proposal': {
             const proposal = state.proposals.find(p => p.id === target.dataset.id);
             if (!proposal) break;
@@ -823,8 +1146,27 @@ function handleAction(action, target) {
             importState();
             break;
         case 'retry-director': {
-            const index = state.lastMessageIndex >= 0 ? state.lastMessageIndex : lastAssistantIndex();
-            if (index >= 0) runTurn(index);
+            // A failed pass leaves lastMessageIndex on the previous successful
+            // turn, so retry the latest failed receipt, then the latest message.
+            const chat = ctx().chat || [];
+            let index = -1;
+            for (let i = chat.length - 1; i >= 0; i--) {
+                if (chat[i] && messageExtra(chat[i]).wayfarer?.error) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) index = lastAssistantIndex();
+            if (index < 0) break;
+            const previous = findSnapshotBefore(chat, index);
+            if (previous) {
+                state = restoreSnapshot(previous);
+                trimSnapshotsAfter(chat, previous.index);
+                removeEchoesAfter(previous.index);
+                saveState({ immediate: true });
+                saveChatSoon();
+            }
+            runTurn(index);
             break;
         }
         case 'end': {
@@ -867,6 +1209,7 @@ function onChatChanged() {
     view.adoption = null;
     view.castQuery = '';
     view.memoryFilter = 'all';
+    view.snapshotIndex = -1;
     view.characterName = ctx().characters?.[ctx().characterId]?.name || ctx().name2 || '';
     view.userName = ctx().name1 || '';
     render();
@@ -902,16 +1245,15 @@ function bindEvents() {
         if (Number.isFinite(Number(index))) setTimeout(() => addEcho(Number(index)), 0);
     });
     c.eventSource.on(c.eventTypes.MESSAGE_EDITED, (index) => {
-        if (Number.isFinite(Number(index))) {
-            markTimelineDirty(Number(index), 'edited');
-            setTimeout(() => addEcho(Number(index)), 0);
-        }
+        if (!Number.isFinite(Number(index))) return;
+        scheduledRepair(Number(index), 'edited', state);
+        setTimeout(() => addEcho(Number(index)), 0);
     });
     c.eventSource.on(c.eventTypes.MESSAGE_SWIPED, (index) => {
-        if (Number.isFinite(Number(index))) markTimelineDirty(Number(index), 'swiped');
+        if (Number.isFinite(Number(index))) scheduledRepair(Number(index), 'swiped', state);
     });
     c.eventSource.on(c.eventTypes.MESSAGE_DELETED, (index) => {
-        if (Number.isFinite(Number(index))) markTimelineDirty(Number(index), 'deleted');
+        if (Number.isFinite(Number(index))) scheduledRepair(Number(index), 'deleted', state);
     });
     c.eventSource.on(c.eventTypes.GROUP_UPDATED, () => render());
     document.addEventListener('click', onDocumentClick);

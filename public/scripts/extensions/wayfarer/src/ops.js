@@ -1,10 +1,77 @@
 import { OP_LIMIT, TIERS } from './constants.js';
 import { displayName, findEntity, grantName, ensureEntity } from './entities.js';
 import { clamp, dedupeStrings, safeInt, safeStr, uid } from './util.js';
+import { trackerAppliesTo, trackerCap, trackerDef, trackerDefinitions, trackerLocked } from './trackers.js';
 
 const STRING_FIELDS = {
     'scene.set': ['location', 'region', 'time', 'weather', 'situation'],
 };
+
+function resourceChip(entity, resource, before, evidence, { owner = false } = {}) {
+    const unlimited = resource.unlimited === true;
+    const value = `${resource.cur}${unlimited ? '' : `/${resource.max}`}`;
+    const label = `${owner ? `${displayName(entity)} · ` : ''}${resource.label} ${value}`;
+    const chip = { kind: 'resource', label, detail: evidence };
+    if (before !== null && resource.cur !== before) chip.delta = resource.cur - before;
+    return chip;
+}
+
+function applyResource(state, entity, op, ctx, { owner = false } = {}) {
+    let key = safeStr(op.key || 'hp', 40).toLowerCase();
+    // A model may echo a display label instead of the stable key. Resolve it
+    // against the table before treating it as a new local tracker.
+    if (!trackerDef(state, key)) {
+        const label = safeStr(op.key, 24).toLowerCase();
+        const match = trackerDefinitions(state).find(def => def.label.toLowerCase() === label);
+        if (match) key = match.key;
+    }
+    if (trackerLocked(state, key) && !ctx.manual) {
+        return { ok: false, error: `${owner ? 'cast' : 'hero'}.resource: ${key} is locked` };
+    }
+    const def = trackerDef(state, key);
+    if (def && !trackerAppliesTo(def, entity)) {
+        return { ok: false, error: `${owner ? 'cast' : 'hero'}.resource: ${key} is ${def.scope}-only` };
+    }
+    const existing = entity.resources[key];
+    const before = existing ? Number(existing.cur) || 0 : null;
+    const resource = existing || {
+        label: def?.label || key.toUpperCase(),
+        cur: def?.start ?? 100,
+        max: def?.max ?? 100,
+        ...(def?.unlimited ? { unlimited: true } : {}),
+    };
+    if (def?.label) resource.label = def.label;
+    if (def?.unlimited) resource.unlimited = true;
+    else if (def) delete resource.unlimited;
+    // A world definition owns the ceiling. Only a manual or unknown tracker
+    // may be resized here; the director cannot widen its own clamp.
+    if (op.max !== undefined && (ctx.manual || !def)) {
+        resource.max = Math.max(0, safeInt(op.max, resource.max));
+        if (!existing) resource.cur = resource.max;
+    }
+    if (op.set !== undefined) resource.cur = safeInt(op.set, resource.cur);
+    if (op.delta !== undefined) {
+        let delta = safeInt(op.delta, 0);
+        const cap = trackerCap(state, key);
+        if (cap > 0 && !ctx.manual) delta = clamp(delta, -cap, cap);
+        resource.cur += delta;
+    }
+    if (resource.unlimited) resource.cur = Math.max(0, resource.cur);
+    else resource.cur = clamp(resource.cur, 0, resource.max);
+    entity.resources[key] = resource;
+    return { ok: true, chip: resourceChip(entity, resource, before, safeStr(op.evidence, 600), { owner }) };
+}
+
+function applyStat(state, entity, op, ctx, { owner = false } = {}) {
+    const key = safeStr(op.key, 40).toLowerCase();
+    if (!key) return { ok: false, error: `${owner ? 'cast' : 'hero'}.stat: key required` };
+    const before = safeInt(entity.stats[key], 0);
+    const after = op.set !== undefined ? safeInt(op.set, before) : before + safeInt(op.delta ?? 1, 1);
+    entity.stats[key] = after;
+    const chip = { kind: 'stat', label: `${owner ? `${displayName(entity)} · ` : ''}${key} ${after}`, detail: safeStr(op.evidence, 600) };
+    if (after !== before) chip.delta = after - before;
+    return { ok: true, chip };
+}
 
 export function applyOps(state, ops, ctx = {}) {
     const results = { applied: [], chips: [], errors: [], proposals: [], warnings: [] };
@@ -67,23 +134,8 @@ export function applyOp(state, op, ctx = {}) {
             if (!changed) return { ok: false, error: 'scene.set: no fields' };
             return { ok: true, chip: { kind: 'scene', label: state.scene.location || 'Scene moved', detail: [state.scene.time, state.scene.weather].filter(Boolean).join(' · ') } };
         }
-        case 'hero.resource': {
-            const key = safeStr(op.key || 'hp', 20).toLowerCase();
-            const existing = state.hero.resources[key];
-            const before = existing ? Number(existing.cur) || 0 : null;
-            const resource = existing || { label: key.toUpperCase(), cur: 100, max: 100 };
-            if (op.max !== undefined) {
-                resource.max = Math.max(0, safeInt(op.max, resource.max));
-                if (!existing) resource.cur = resource.max;
-            }
-            if (op.set !== undefined) resource.cur = safeInt(op.set, resource.cur);
-            if (op.delta !== undefined) resource.cur = resource.cur + safeInt(op.delta, 0);
-            resource.cur = clamp(resource.cur, 0, resource.max);
-            state.hero.resources[key] = resource;
-            const chip = { kind: 'resource', label: `${resource.label} ${resource.cur}/${resource.max}`, detail: evidence };
-            if (before !== null && resource.cur !== before) chip.delta = resource.cur - before;
-            return { ok: true, chip };
-        }
+        case 'hero.resource':
+            return applyResource(state, state.hero, op, ctx);
         case 'hero.tier': {
             const to = safeStr(op.to || op.tier, 40);
             if (!to) return { ok: false, error: 'hero.tier: target tier required' };
@@ -101,16 +153,25 @@ export function applyOp(state, op, ctx = {}) {
             if (state.hero.level !== before) chip.delta = state.hero.level - before;
             return { ok: true, chip };
         }
-        case 'hero.stat': {
-            const key = safeStr(op.key, 40).toLowerCase();
-            if (!key) return { ok: false, error: 'hero.stat: key required' };
-            const before = safeInt(state.hero.stats[key], 0);
-            const after = op.set !== undefined ? safeInt(op.set, before) : before + safeInt(op.delta ?? 1, 1);
-            state.hero.stats[key] = after;
-            const chip = { kind: 'stat', label: `${key} ${after}`, detail: evidence };
-            if (after !== before) chip.delta = after - before;
+        case 'hero.xp': {
+            const before = state.hero.xp;
+            if (op.set !== undefined) state.hero.xp = Math.max(0, safeInt(op.set, before));
+            else state.hero.xp = Math.max(0, before + safeInt(op.delta ?? 0, 0));
+            if (op.xpMax !== undefined) state.hero.xpMax = Math.max(1, safeInt(op.xpMax, state.hero.xpMax));
+            let leveled = 0;
+            while (state.hero.xp >= state.hero.xpMax && leveled < 20) {
+                state.hero.xp -= state.hero.xpMax;
+                state.hero.level += 1;
+                state.hero.xpMax = Math.max(state.hero.xpMax + 1, Math.round(state.hero.xpMax * 1.25));
+                leveled++;
+            }
+            const chip = { kind: leveled ? 'level' : 'xp', label: leveled ? `Level ${state.hero.level}` : `XP ${state.hero.xp}/${state.hero.xpMax}`, detail: evidence };
+            if (leveled) chip.delta = leveled;
+            else if (state.hero.xp !== before) chip.delta = state.hero.xp - before;
             return { ok: true, chip };
         }
+        case 'hero.stat':
+            return applyStat(state, state.hero, op, ctx);
         case 'hero.ability': {
             const name = safeStr(op.name, 120);
             if (!name) return { ok: false, error: 'hero.ability: name required' };
@@ -162,6 +223,7 @@ export function applyOp(state, op, ctx = {}) {
             if (!entity) return { ok: false, error: 'cast.update: no entity' };
             if (op.status) entity.status = safeStr(op.status, 40);
             if (op.tier) entity.tier = safeStr(op.tier, 40);
+            if (op.level !== undefined) entity.level = Math.max(1, safeInt(op.level, entity.level || 1));
             if (op.notes) entity.notes = safeStr(op.notes, 2000);
             if (op.designation) entity.designation = safeStr(op.designation, 120);
             entity.lastSeq = seq;
@@ -174,6 +236,22 @@ export function applyOp(state, op, ctx = {}) {
             entity.status = safeStr(op.status || 'absent', 40);
             entity.lastSeq = seq;
             return { ok: true, entity, chip: { kind: 'cast', label: `Left: ${displayName(entity)}`, detail: evidence } };
+        }
+        case 'cast.resource': {
+            const entity = findEntity(state, op.id || op.entity || op.name || op.designation);
+            if (!entity) return { ok: false, error: 'cast.resource: no entity' };
+            if (entity.id === state.hero.id) return applyResource(state, entity, op, ctx);
+            const result = applyResource(state, entity, op, ctx, { owner: true });
+            if (result.ok) entity.lastSeq = seq;
+            return result;
+        }
+        case 'cast.stat': {
+            const entity = findEntity(state, op.id || op.entity || op.name || op.designation);
+            if (!entity) return { ok: false, error: 'cast.stat: no entity' };
+            if (entity.id === state.hero.id) return applyStat(state, entity, op, ctx);
+            const result = applyStat(state, entity, op, ctx, { owner: true });
+            if (result.ok) entity.lastSeq = seq;
+            return result;
         }
         case 'thread.open': {
             const title = safeStr(op.title, 160);

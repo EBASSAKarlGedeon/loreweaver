@@ -22,7 +22,7 @@ export function headerHtml(state, { busy = false, error = '', tab = 'hero' } = {
                 <span class="wf-hero-sub">${esc(hero.tier || 'Unranked')}${hero.level ? ` · L${esc(hero.level)}` : ''}</span>
             </span>
         </button>
-        <div class="wf-hud-vitals">${barsHtml(hero)}</div>
+        <div class="wf-hud-vitals">${barsHtml(hero, state, { headerOnly: true })}</div>
         <div class="wf-hud-scene">
             <span class="wf-scene-loc">${icon('location-dot')} ${esc(sceneBits[0] || 'Unmapped')}</span>
             <span class="wf-scene-sub">${esc([scene.time, scene.weather].filter(Boolean).join(' · ') || `Day ${scene.day || 1}`)}</span>

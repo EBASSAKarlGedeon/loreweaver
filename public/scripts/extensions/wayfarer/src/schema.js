@@ -1,5 +1,6 @@
 import { SCHEMA_VERSION, TEMPLATES, TIERS } from './constants.js';
 import { asArray, clamp, dedupeStrings, nowIso, safeStr, uid } from './util.js';
+import { defaultTrackerDefinitions, ensureTrackerDefinitionsForResources, normalizeTrackers, seedEntityTrackers, trackerDef } from './trackers.js';
 
 export function createEntity({ kind = 'npc', designation = '', name = '', tier = 'Common', avatar = '', notes = '' } = {}) {
     return {
@@ -16,6 +17,7 @@ export function createEntity({ kind = 'npc', designation = '', name = '', tier =
         xp: 0,
         xpMax: 300,
         resources: {},
+        trackerOptOut: [],
         stats: {},
         abilities: [],
         conditions: [],
@@ -34,7 +36,7 @@ export function defaultState() {
         active: false,
         startedAt: null,
         title: '',
-        world: { name: '', template: 'tier', ritualRequired: false, notes: '' },
+        world: { name: '', template: 'tier', ritualRequired: false, notes: '', trackers: [] },
         hero: createEntity({ kind: 'hero', designation: 'the protagonist', tier: 'Common' }),
         cast: {},
         present: [],
@@ -58,7 +60,7 @@ export function createCampaign({ heroName = '', characterName = '', avatar = '',
     state.active = true;
     state.startedAt = nowIso();
     state.title = safeStr(title || characterName || 'New campaign', 160);
-    state.world = { name: safeStr(worldName || title || '', 160), template, ritualRequired: !!ritualRequired, notes: '' };
+    state.world = { name: safeStr(worldName || title || '', 160), template, ritualRequired: !!ritualRequired, notes: '', trackers: defaultTrackerDefinitions(template) };
     state.hero.designation = 'the protagonist';
     state.hero.name = safeStr(heroName || characterName, 120);
     state.hero.avatar = safeStr(avatar, 500);
@@ -75,6 +77,7 @@ export function createCampaign({ heroName = '', characterName = '', avatar = '',
     if (tpl.level) state.hero.level = tpl.level;
     if (tpl.xp !== undefined) state.hero.xp = tpl.xp;
     if (tpl.xpMax !== undefined) state.hero.xpMax = tpl.xpMax;
+    seedEntityTrackers(state, state.hero);
     state.present = [state.hero.id];
     state.scene.location = 'Unmapped';
     return state;
@@ -89,19 +92,30 @@ export function normalizeState(raw) {
     state.world = { ...base.world, ...(raw.world || {}) };
     state.world.template = ['tier', 'd20', 'freeform'].includes(state.world.template) ? state.world.template : 'tier';
     state.world.ritualRequired = state.world.ritualRequired === true;
-    state.hero = normalizeEntity(raw.hero, { ...base.hero, kind: 'hero' });
     const template = TEMPLATES[state.world.template] || TEMPLATES.tier;
+    state.world.trackers = Array.isArray(raw.world?.trackers)
+        ? normalizeTrackers(raw.world.trackers)
+        : defaultTrackerDefinitions(state.world.template);
+    state.hero = normalizeEntity(raw.hero, { ...base.hero, kind: 'hero' });
     state.hero.resources = { ...(state.hero.resources || {}) };
     for (const res of template.resources) {
+        if (state.hero.trackerOptOut.includes(res.key)) continue;
+        // A definition that was deliberately narrowed to NPCs must not be
+        // reintroduced on the hero by the template migration below.
+        if (trackerDef(state, res.key)?.scope === 'npc') continue;
         if (!state.hero.resources[res.key]) {
             state.hero.resources[res.key] = { label: res.label, cur: res.cur, max: res.max };
         }
     }
+    ensureTrackerDefinitionsForResources(state);
+    seedEntityTrackers(state, state.hero);
     state.cast = {};
     for (const [id, entity] of Object.entries(raw.cast || {})) {
         const normalized = normalizeEntity(entity, { id });
         state.cast[normalized.id] = normalized;
     }
+    for (const entity of Object.values(state.cast)) seedEntityTrackers(state, entity);
+    ensureTrackerDefinitionsForResources(state);
     state.present = dedupeStrings(asArray(raw.present)).filter(ref => ref === state.hero.id || state.cast[ref]);
     if (state.active && !state.present.includes(state.hero.id)) state.present.unshift(state.hero.id);
     state.scene = { ...base.scene, ...(raw.scene || {}) };
@@ -183,12 +197,15 @@ function normalizeEntity(raw, fallback) {
     entity.resources = {};
     for (const [key, res] of Object.entries(rawResources)) {
         const max = Math.max(0, Number(res?.max) || 0);
+        const unlimited = res?.unlimited === true;
         entity.resources[key] = {
-            label: safeStr(res?.label || key.toUpperCase(), 20),
-            cur: clamp(res?.cur, 0, max || 0),
+            label: safeStr(res?.label || key.toUpperCase(), 24),
+            cur: unlimited ? Math.max(0, Math.round(Number(res?.cur) || 0)) : clamp(res?.cur, 0, max || 0),
             max,
+            ...(unlimited ? { unlimited: true } : {}),
         };
     }
+    entity.trackerOptOut = dedupeStrings(entity.trackerOptOut).slice(0, 40);
     entity.stats = { ...(entity.stats || {}) };
     for (const key of Object.keys(entity.stats)) entity.stats[key] = Math.round(Number(entity.stats[key]) || 0);
     entity.abilities = asArray(entity.abilities).slice(0, 60).map(ab => ({

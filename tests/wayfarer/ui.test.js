@@ -4,6 +4,8 @@ import { JSDOM } from 'jsdom';
 
 import { createCampaign } from '../../public/scripts/extensions/wayfarer/src/schema.js';
 import { ensureEntity } from '../../public/scripts/extensions/wayfarer/src/entities.js';
+import { saveTrackerDefinition } from '../../public/scripts/extensions/wayfarer/src/trackers.js';
+import { attachSnapshot, snapshotEntries } from '../../public/scripts/extensions/wayfarer/src/timeline.js';
 import { headerHtml } from '../../public/scripts/extensions/wayfarer/src/ui/header.js';
 import { panelHtml, presentNames } from '../../public/scripts/extensions/wayfarer/src/ui/panels.js';
 import { dockHtml, scrimHtml, TABS } from '../../public/scripts/extensions/wayfarer/src/ui/dock.js';
@@ -140,6 +142,61 @@ test('adoption review is rendered from the journal view', () => {
     assert.match(card.textContent, /Adopt: ReVardanis/);
     assert.match(card.textContent, /1 cast/);
     assert.ok(card.querySelector('[data-wf-action="apply-adoption"]'));
+});
+
+test('settings exposes world tracker definitions and per-tracker controls', () => {
+    const state = campaign();
+    saveTrackerDefinition(state, { key: 'focus', label: 'Focus', scope: 'hero', start: 5, max: 5, cap: 2, locked: true });
+    const doc = dom(panelHtml('settings', state));
+    const forms = doc.querySelectorAll('[data-wf-form="tracker-def"]');
+    assert.ok(forms.length >= 3);
+    assert.ok(doc.querySelector('[data-wf-action="remove-tracker-def"][data-key="focus"]'));
+    assert.ok(doc.querySelector('[data-wf-form="tracker-def"] input[name="visible"]'));
+    assert.ok(doc.querySelector('[data-wf-form="tracker-def"] input[name="unlimited"]'));
+});
+
+test('hero and cast editors expose tracker and stat rows plus add controls', () => {
+    const state = campaign();
+    const npc = ensureEntity(state, { designation: 'the warden', name: 'Corvin Vale', seq: 1 });
+    npc.stats.wits = 12;
+    state.present.push(npc.id);
+    const hero = dom(panelHtml('hero', state));
+    assert.ok(hero.querySelector('[data-wf-form="hero"] [name="res_hp"]'));
+    assert.ok(hero.querySelector('[data-wf-form="hero"] [name="xp"]'));
+    assert.ok(hero.querySelector('[data-wf-form="tracker-add"]'));
+    assert.ok(hero.querySelector('[data-wf-form="stat-add"]'));
+    const cast = dom(panelHtml('cast', state));
+    assert.ok(cast.querySelector('[data-wf-form="cast-sheet"] [name="res_hp"]'));
+    assert.ok(cast.querySelector('[data-wf-action="remove-npc-resource"]'));
+    assert.ok(cast.querySelector('[data-wf-action="remove-npc-stat"][data-key="wits"]'));
+    assert.match(cast.querySelector('.wf-cast-body').textContent, /100\/100/);
+});
+
+test('journal timeline lists snapshots and opens a turn tracker editor', () => {
+    const state = campaign();
+    state.seq = 1;
+    const chat = [{}];
+    attachSnapshot(chat[0], state, 0);
+    const snapshots = snapshotEntries(chat);
+    const doc = dom(panelHtml('journal', state, { snapshots, snapshotIndex: 0 }));
+    assert.match(doc.body.textContent, /Turn 1/);
+    assert.ok(doc.querySelector('[data-wf-action="rewind"][data-index="0"]'));
+    assert.ok(doc.querySelector('[data-wf-form="snapshot"] [data-snap-kind="resource"]'));
+    assert.ok(doc.querySelector('[data-wf-form="snapshot"] button[type="submit"]'));
+});
+
+test('timeline expands from the latest twelve turns to the full history', () => {
+    const state = campaign();
+    state.seq = 12;
+    const chat = Array.from({ length: 13 }, () => ({}));
+    chat.forEach((message, index) => attachSnapshot(message, state, index));
+    const snapshots = snapshotEntries(chat);
+    const compact = dom(panelHtml('journal', state, { snapshots }));
+    assert.equal(compact.querySelectorAll('[data-wf-action="rewind"]').length, 12);
+    assert.match(compact.body.textContent, /Show all 13 turns/);
+    const full = dom(panelHtml('journal', state, { snapshots, timelineAll: true }));
+    assert.equal(full.querySelectorAll('[data-wf-action="rewind"]').length, 13);
+    assert.match(full.body.textContent, /Show latest 12/);
 });
 
 test('untrusted state is escaped before it reaches the DOM', () => {

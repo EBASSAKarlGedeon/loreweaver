@@ -1,4 +1,5 @@
 import { dedupeStrings, nowIso, safeStr, uid } from './util.js';
+import { seedEntityTrackers } from './trackers.js';
 
 export function displayName(entity) {
     if (!entity) return 'Unnamed';
@@ -43,6 +44,7 @@ export function ensureEntity(state, { kind = 'npc', designation = '', name = '',
         xp: 0,
         xpMax: 300,
         resources: {},
+        trackerOptOut: [],
         stats: {},
         abilities: [],
         conditions: [],
@@ -53,6 +55,7 @@ export function ensureEntity(state, { kind = 'npc', designation = '', name = '',
         lastSeq: seq,
         met: true,
     };
+    seedEntityTrackers(state, entity);
     state.cast[entity.id] = entity;
     return entity;
 }
@@ -158,6 +161,8 @@ export function mergeEntities(state, fromRef, intoRef) {
     into.names = [...(into.names || []), ...(from.names || [])].slice(-30);
     into.abilities = [...(into.abilities || []), ...(from.abilities || [])].slice(0, 60);
     into.conditions = dedupeStrings([...(into.conditions || []), ...(from.conditions || [])]);
+    into.resources = { ...(from.resources || {}), ...(into.resources || {}) };
+    into.stats = { ...(from.stats || {}), ...(into.stats || {}) };
     into.notes = [into.notes, from.notes].filter(Boolean).join('\n\n').slice(0, 2000);
     into.lastSeq = Math.max(into.lastSeq || 0, from.lastSeq || 0);
     into.firstSeq = Math.min(into.firstSeq || 0, from.firstSeq || 0);

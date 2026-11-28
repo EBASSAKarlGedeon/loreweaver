@@ -1,5 +1,13 @@
 import { displayName, findEntity } from './entities.js';
+import { visibleTrackers } from './trackers.js';
 import { estimateTokens, safeStr, truncate } from './util.js';
+
+function trackerLine(state, entity) {
+    return visibleTrackers(state, entity, { includeHidden: true })
+        .slice(0, 6)
+        .map(item => `${item.resource.label} ${item.resource.cur}${item.def.unlimited ? '' : `/${item.resource.max}`}`)
+        .join(' · ');
+}
 
 function memoryWitnesses(state, memory) {
     return (memory.witnesses || [])
@@ -26,7 +34,7 @@ export function buildInjection(state, { budget = 700 } = {}) {
 
     const hero = state.hero;
     if (hero) {
-        const res = Object.values(hero.resources || {}).map(r => `${r.label} ${r.cur}/${r.max}`).join(' · ');
+        const res = trackerLine(state, hero);
         const abilities = (hero.abilities || []).map(a => a.name).slice(0, 5).join(', ');
         const conditions = (hero.conditions || []).slice(0, 6).join(', ');
         sections.push({ id: 'hero', priority: 9, lines: [
@@ -42,16 +50,23 @@ export function buildInjection(state, { budget = 700 } = {}) {
         .filter(Boolean);
     if (present.length > 1) {
         sections.push({ id: 'present', priority: 8, lines: [
-            `PRESENT: ${present.filter(e => e.id !== hero.id).map(e => `${displayName(e)} (${e.tier})`).join(', ')}`,
+            `PRESENT: ${present.filter(e => e.id !== hero.id).map(e => {
+                const trackers = trackerLine(state, e);
+                return `${displayName(e)} (${e.tier})${trackers ? ` — ${trackers}` : ''}`;
+            }).join(', ')}`,
         ] });
     }
 
+    const pressure = threadPressure(state);
     const openThreads = (state.threads || []).filter(t => t.status === 'open');
     if (openThreads.length) {
         sections.push({ id: 'threads', priority: 7, lines: [
             'OPEN THREADS:',
-            ...openThreads.slice(0, 8).map(t => `- ${t.title}${t.kind ? ` [${t.kind}]` : ''}`),
+            ...pressure.entries.slice(0, 8).map(entry => `- ${entry.thread.title}${entry.thread.kind ? ` [${entry.thread.kind}]` : ''}${entry.overdue ? ` — OVERDUE (${entry.age} turns)` : ''}`),
         ] });
+    }
+    if (pressure.directive) {
+        sections.push({ id: 'pressure', priority: 7, lines: [`STORY PRESSURE: ${pressure.directive}`] });
     }
 
     const memories = (state.memory || []).filter(m => !m.archived).slice(-8);
@@ -96,10 +111,46 @@ export function buildInjection(state, { budget = 700 } = {}) {
     return { text, tokens: estimateTokens(text), omitted };
 }
 
+export const THREAD_DUE_TURNS = 8;
+
+// A deterministic d20 keeps the pressure reproducible: same campaign, same
+// overdue threads, same nudge. The prose model receives a story directive, not
+// a dice label, so no mechanic leaks into the fiction.
+export function threadPressure(state) {
+    const seq = Math.max(0, Number(state?.seq) || 0);
+    const entries = (state?.threads || [])
+        .filter(thread => thread.status === 'open')
+        .map(thread => {
+            const age = Math.max(0, seq - (Number(thread.openedSeq) || 0));
+            return { thread, age, overdue: age >= THREAD_DUE_TURNS };
+        });
+    const overdue = entries.filter(entry => entry.overdue);
+    let chosen = null;
+    let roll = 0;
+    if (overdue.length) {
+        roll = (((seq + 1) * 7 + overdue.length * 13) % 20) + 1;
+        chosen = overdue[(roll - 1) % overdue.length];
+    }
+    return {
+        entries,
+        overdue,
+        roll,
+        chosen,
+        directive: chosen
+            ? `A promise is overdue: "${truncate(chosen.thread.title, 120)}" has waited ${chosen.age} turns. Let it intrude on the scene now, in fiction. Do not name a mechanic, thread, tracker, or die.`
+            : '',
+    };
+}
+
 export function stateDigest(state) {
     const hero = state.hero;
     return {
-        world: { name: state.world?.name, template: state.world?.template, ritualRequired: !!state.world?.ritualRequired },
+        world: {
+            name: state.world?.name,
+            template: state.world?.template,
+            ritualRequired: !!state.world?.ritualRequired,
+            trackers: (state.world?.trackers || []).map(t => ({ key: t.key, label: t.label, scope: t.scope, max: t.max, locked: t.locked, unlimited: t.unlimited })),
+        },
         scene: state.scene,
         hero: {
             id: hero.id,
@@ -109,7 +160,10 @@ export function stateDigest(state) {
             titles: hero.titles,
             tier: hero.tier,
             level: hero.level,
+            xp: hero.xp,
+            xpMax: hero.xpMax,
             resources: hero.resources,
+            stats: hero.stats,
             conditions: hero.conditions,
             abilities: (hero.abilities || []).map(a => a.name),
         },
@@ -122,9 +176,13 @@ export function stateDigest(state) {
             titles: e.titles,
             tier: e.tier,
             status: e.status,
+            level: e.level,
+            resources: e.resources,
+            stats: e.stats,
+            conditions: e.conditions,
             notes: truncate(e.notes, 400),
         })),
-        threads: (state.threads || []).filter(t => t.status === 'open').map(t => ({ id: t.id, title: t.title, kind: t.kind })),
+        threads: (state.threads || []).filter(t => t.status === 'open').map(t => ({ id: t.id, title: t.title, kind: t.kind, openedSeq: t.openedSeq })),
         memory: (state.memory || []).filter(m => !m.archived).slice(-10).map(m => ({ id: m.id, text: truncate(m.text, 300), witnesses: m.witnesses })),
         map: (state.map?.pins || []).slice(-20),
     };

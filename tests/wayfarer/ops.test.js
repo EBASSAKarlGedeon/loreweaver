@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createCampaign } from '../../public/scripts/extensions/wayfarer/src/schema.js';
+import { ensureEntity } from '../../public/scripts/extensions/wayfarer/src/entities.js';
+import { saveTrackerDefinition } from '../../public/scripts/extensions/wayfarer/src/trackers.js';
 import { applyOp, applyOps, chipLabel } from '../../public/scripts/extensions/wayfarer/src/ops.js';
 
 function campaign() {
@@ -88,8 +90,9 @@ test('cast.meet names a person, but keeps a ritual monster nameless', () => {
 test('cast.update and cast.leave change status and presence', () => {
     const state = campaign();
     const met = applyOp(state, { op: 'cast.meet', designation: 'the warden', name: 'Corvin Vale', ...quote }, { seq: 1 });
-    assert.equal(applyOp(state, { op: 'cast.update', id: met.entity.id, notes: 'Keeps the old road.', status: 'present', ...quote }).ok, true);
+    assert.equal(applyOp(state, { op: 'cast.update', id: met.entity.id, notes: 'Keeps the old road.', status: 'present', level: 4, ...quote }).ok, true);
     assert.equal(met.entity.notes, 'Keeps the old road.');
+    assert.equal(met.entity.level, 4);
     assert.equal(applyOp(state, { op: 'cast.leave', id: met.entity.id, ...quote }, { seq: 2 }).ok, true);
     assert.equal(met.entity.status, 'absent');
     assert.equal(state.present.includes(met.entity.id), false);
@@ -168,6 +171,76 @@ test('applyOps ignores non-objects and respects the op limit', () => {
     assert.equal(state.memory.length, 12);
     const limited = applyOps(campaign(), Array.from({ length: 20 }, (_, i) => ({ op: 'memory.add', text: `Fact ${i}.`, ...quote })), { maxMemory: 50 });
     assert.equal(limited.applied.length, 14);
+});
+
+test('cast tracker ops update an NPC and label the receipt with its owner', () => {
+    const state = campaign();
+    const npc = ensureEntity(state, { designation: 'the warden', name: 'Corvin Vale', seq: 1 });
+    const drop = applyOp(state, { op: 'cast.resource', id: npc.id, key: 'hp', delta: -4, ...quote }, { seq: 2 });
+    assert.equal(drop.ok, true);
+    assert.equal(npc.resources.hp.cur, 96);
+    assert.equal(drop.chip.label, 'Corvin Vale · HP 96/100');
+    const stat = applyOp(state, { op: 'cast.stat', id: npc.id, key: 'wits', delta: 2, ...quote }, { seq: 2 });
+    assert.equal(stat.ok, true);
+    assert.equal(npc.stats.wits, 2);
+    assert.equal(stat.chip.label, 'Corvin Vale · wits 2');
+});
+
+test('hero XP levels up and carries the remainder', () => {
+    const state = campaign();
+    state.hero.xp = 290;
+    state.hero.xpMax = 300;
+    const result = applyOp(state, { op: 'hero.xp', delta: 25, ...quote });
+    assert.equal(result.ok, true);
+    assert.equal(state.hero.level, 2);
+    assert.equal(state.hero.xp, 15);
+    assert.match(result.chip.label, /Level 2/);
+});
+
+test('a resource op resolves a display label to its stable tracker key', () => {
+    const state = campaign();
+    saveTrackerDefinition(state, { key: 'hp', label: 'Health', scope: 'both', start: 100, max: 100 });
+    const result = applyOp(state, { op: 'hero.resource', key: 'Health', delta: -4, ...quote }, { seq: 2 });
+    assert.equal(result.ok, true);
+    assert.equal(state.hero.resources.hp.cur, 96);
+    assert.equal(state.hero.resources.health, undefined);
+    assert.equal(result.chip.label, 'Health 96/100');
+});
+
+test('tracker locks and caps bind the director but not the manual editor', () => {
+    const state = campaign();
+    saveTrackerDefinition(state, { key: 'focus', label: 'Focus', scope: 'hero', start: 10, max: 10, cap: 3 });
+    const capped = applyOp(state, { op: 'hero.resource', key: 'focus', delta: -99, ...quote });
+    assert.equal(capped.ok, true);
+    assert.equal(state.hero.resources.focus.cur, 7);
+    const widened = applyOp(state, { op: 'hero.resource', key: 'focus', max: 999, set: 9, ...quote });
+    assert.equal(widened.ok, true);
+    assert.equal(state.hero.resources.focus.max, 10);
+    assert.equal(state.hero.resources.focus.cur, 9);
+    saveTrackerDefinition(state, { key: 'focus', label: 'Focus', scope: 'hero', start: 10, max: 10, cap: 3, locked: true });
+    assert.equal(applyOp(state, { op: 'hero.resource', key: 'focus', set: 4, ...quote }).ok, false);
+    assert.equal(applyOp(state, { op: 'hero.resource', key: 'focus', set: 4, ...quote }, { manual: true }).ok, true);
+    assert.equal(state.hero.resources.focus.cur, 4);
+});
+
+test('tracker scope blocks a resource op on the wrong kind of sheet', () => {
+    const state = campaign();
+    const npc = ensureEntity(state, { designation: 'the warden', seq: 1 });
+    saveTrackerDefinition(state, { key: 'focus', label: 'Focus', scope: 'hero', start: 4, max: 4 });
+    const result = applyOp(state, { op: 'cast.resource', id: npc.id, key: 'focus', delta: -1, ...quote }, { seq: 2 });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /hero-only/);
+    assert.equal(npc.resources.focus, undefined);
+    assert.equal(state.hero.resources.focus.cur, 4);
+});
+
+test('an unlimited tracker keeps counting without a ceiling', () => {
+    const state = campaign();
+    saveTrackerDefinition(state, { key: 'momentum', label: 'Momentum', scope: 'hero', start: 12, max: 0, unlimited: true });
+    const result = applyOp(state, { op: 'hero.resource', key: 'momentum', delta: 5, ...quote });
+    assert.equal(result.ok, true);
+    assert.equal(state.hero.resources.momentum.cur, 17);
+    assert.equal(result.chip.label, 'Momentum 17');
 });
 
 test('chipLabel falls back to a safe label', () => {

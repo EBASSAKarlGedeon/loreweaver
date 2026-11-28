@@ -5,13 +5,15 @@ each row is a capability Wayfarer does **not** have in the same form. SillyTaver
 (edit, swipe, delete, branches, groups, personas) are excluded because they are already native.
 
 - **RPG-Engine source:** `public/scripts/extensions/rpg-engine/rpg-engine-port/rpg-engine/app/src`, nested repo at `fa12ddc`, plus `PATCHES.md`.
-- **Wayfarer source:** `public/scripts/extensions/wayfarer` at `3f9194a6e`.
-- **Count:** 28 gaps: 13 missing, 15 partial. Layer: 8 backend, 5 frontend, 15 both.
+- **Wayfarer source:** `public/scripts/extensions/wayfarer` on `feature/wayfarer`, Wave 1.
+- **Count after Wave 1:** 28 audited features: 6 done, 22 remaining (10 missing, 12 partial).
+  Remaining layer: 7 backend, 4 frontend, 11 both.
 
 ## Legend
 
 | Mark | Meaning |
 | --- | --- |
+| **Done** | Implemented in Wayfarer's own idiom during Wave 1. |
 | **Missing** | No Wayfarer implementation of the capability. |
 | **Partial** | A smaller or different version exists; the listed RPG-Engine behavior does not. |
 | **Inherited** | SillyTavern already supplies it; only the state-aware integration may still be missing. |
@@ -28,12 +30,12 @@ Rows are grouped by domain. `Layer` says where the work lives, not where the use
 
 | Pick | ID | Feature | Layer | Status | Wayfarer today | What porting adds | Size |
 | :--: | :-- | --- | :-- | :-- | --- | --- | :--: |
-| [ ] | **T01** | **Custom tracker definitions** | Both | Missing | Tier and d20 give fixed HP/MP bars; freeform gives none. Labels, count, visibility and modes are fixed. | World-level tracker definitions: add/remove/rename, start/max, header/hero visibility, hidden, locked/unlimited. | L |
+| [ ] | **T01** | **Custom tracker definitions** | Both | Done | World definitions carry key/label/scope/start/max, visible/header, locked, unlimited and per-op cap. Settings edits the table; removal records a per-sheet opt-out. | Deferred: formulas and semantic role bindings (T02). | L |
 | [ ] | **T02** | **Tracker formulas + semantic roles** | Backend | Missing | Numeric values are clamped; there is no formula parser and no link between a tracker and a system. | Safe formulas (for example level*20+80), derived caps, and life/level/exp/location/quest/day/time bindings. | L |
-| [ ] | **T03** | **NPC trackers** | Both | Missing | Entities carry dormant resources/stats fields. Cast never renders them and no cast.resource op exists. | Per-NPC tracker sets, trigger defaults, per-turn caps, off-screen values, and owner-labelled receipts. | L |
-| [ ] | **T04** | **Per-message snapshots + rewind** | Backend | Missing | Receipts hold display chips only; live state is one object; editing marks the timeline dirty and rebuilds later. | afterTrackers on each GM message, live state derived from the timeline, exact edit/delete/reroll/version rewind. | M |
-| [ ] | **T05** | **Tracker bar + editors** | Frontend | Partial | Hero panel has bars and Edit sheet changes current/max of existing resources only. No NPC or message editor. | Generic bar with visibility modes, add/edit trackers, stats and conditions, NPC editor, per-message tracker editor. | M |
-| [ ] | **T06** | **Hero stat economy** | Both | Partial | d20 stats are displayed; the director can change them through hero.stat. There is no player-owned economy. | Point-buy, free build, level-up points, spending floors/save, and an optional no-critical-failure rule. | M |
+| [ ] | **T03** | **NPC trackers** | Both | Done | Cast cards render HP plus any local/shared trackers; each NPC has a sheet editor. `cast.resource` and `cast.stat` resolve by id/name/alias and label receipts with the owner. | Per-NPC trigger defaults and off-screen life remain M04. | L |
+| [ ] | **T04** | **Per-message snapshots + rewind** | Backend | Done | Every completed pass stores a full normalized state snapshot in `message.extra.wayfarer`. Edit/swipe/delete restores the nearest earlier snapshot, trims later receipts, and re-runs the affected turn. Journal exposes per-turn edit and restore. | Full message-version branching is still ST-native swipe/edit. | M |
+| [ ] | **T05** | **Tracker bar + editors** | Frontend | Done | Bars honor visible/header/locked/unlimited. Hero and NPC sheets add/remove trackers and stats, edit levels/XP/conditions/avatar. Journal opens a per-turn tracker editor. | — | M |
+| [ ] | **T06** | **Hero stat economy** | Both | Done | Free-build stats, XP/level, automatic XP level-up with remainder, and a manual Level up action. | Wave 1 deliberately deferred point-buy, spending floors/save, and creation-wizard budgets (W04). | M |
 | [ ] | **T07** | **Actions & abilities** | Both | Partial | abilities is a list of labels. The director can add one, but it has no mechanical effect. | Passive/active stat deltas, effective stats, GM award cards, auto-invoke from the player text, generated offers. | L |
 
 ### Resolution & story rails
@@ -43,7 +45,7 @@ Rows are grouped by domain. `Layer` says where the work lives, not where the use
 | [ ] | **R01** | **Skill checks + referee** | Both | Missing | Wayfarer deliberately has no pre-call referee; the model narrates outcomes without a check. | Referee call, DC bands, configurable die, crits, stat modifiers, dice pip, optional tracker inclusion. | M |
 | [ ] | **R02** | **Death & game over** | Both | Missing | HP clamps at zero, but there is no death state, death scene, badge or composer lock. | Life tracker transition, death scene call, game-over badge, composer lock, and revive on rewind. | M |
 | [ ] | **R03** | **Scene manager + scene dice** | Backend | Partial | The director can emit scene.set; cast presence is changed by hand. No staging call and no direction die. | Dedicated staging call, present-cast synchronization, and a d20 direction nudge every 15 turns. | M |
-| [ ] | **R04** | **Thread pressure** | Both | Partial | Threads can be opened and resolved with a label and notes; they do not age or force themselves back in. | Planted turn, age, OVERDUE state, and a d20 resurfacing directive on the next turn. | S |
+| [ ] | **R04** | **Thread pressure** | Both | Done | Threads record opened turn and age; at eight turns they show `OVERDUE`. A deterministic d20 selects one and injects a fiction-only resurfacing directive. | — | S |
 | [ ] | **R05** | **Choices / CYOA** | Both | Missing | The player types every action; there are no suggested actions or choice buttons. | Parse [[CHOICE]], render 2-6 buttons, submit a choice as the action, suppress on death/edit/generation. | S |
 
 ### Memory & NPCs

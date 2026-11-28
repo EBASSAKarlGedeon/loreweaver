@@ -33,8 +33,10 @@ public/scripts/extensions/wayfarer/
     schema.js           entity/campaign creation, normalization, clamps
     util.js             ids, escaping, safe conversion, hashes, debounce, token estimate
     entities.js         name resolution, name grants, merge, aliases/titles, proposals
+    trackers.js         world tracker definitions, per-entity seeding, scope/flags
     ops.js              whitelisted bookkeeping operations and evidence gate
-    snapshot.js         bounded prompt injection and compact state digest
+    snapshot.js         bounded prompt injection, compact state digest, thread pressure
+    timeline.js         per-message state snapshots, restore, trim, rewind
     director.js         prompt contract, JSON parsing, validation, strict repair path
     adopt.js            raw-transcript adoption prompt and apply path
     ui/
@@ -54,7 +56,7 @@ All modules are plain ES modules. There is no build step, no framework, and no s
 
 ```text
 schema, active, startedAt, title,
-world { name, template, ritualRequired, notes },
+world { name, template, ritualRequired, notes, trackers [definition] },
 hero (entity), cast { id: entity }, present [id],
 scene { location, region, time, day, weather, situation },
 map { pins, regions }, threads, memory, journal, proposals,
@@ -65,12 +67,21 @@ seq, lastMessageIndex, timelineDirty, director { ... }, adoption
 template, clamps coordinates and resource values, drops invalid references, and keeps the last 200 journal
 entries. A state loaded from an older build therefore gains fields instead of breaking the panel.
 
+### Tracker model
+
+A world definition is `{ key, label, scope, start, max, visible, header, locked, unlimited, cap, order }`.
+`scope` decides whether it seeds the hero, the cast, or both. `seedEntityTrackers` materializes a definition
+as a per-entity `resource`; the definition stays authoritative for label, cap, visibility and locks. A sheet
+removal records the key in `entity.trackerOptOut`, and normalization respects that list until an explicit world
+definition is saved again. A tracker added only to an NPC is deliberately not promoted to the world table.
+
 ### Message metadata
 
-Each completed director pass writes a small receipt to `message.extra.wayfarer`: sequence, timestamp,
-summary, and up to eight chips. Echoes render from this receipt, not from a second copy of state. Editing,
-swiping, or deleting an already-bookkept message marks the timeline dirty and removes its receipt; the next
-turn rebuilds the state from the recent transcript before applying new bookkeeping.
+Each completed director pass writes a receipt to `message.extra.wayfarer`: sequence, timestamp, summary, up
+to eight chips, and a full `snapshot` of the normalized state at that turn. Echoes render from the receipt.
+The snapshot is the exact recovery point: editing, swiping, or deleting a bookkept message restores the
+nearest earlier snapshot, trims later receipts, and re-runs the affected assistant turn. Old chats without
+snapshots fall back to the bounded transcript rebuild.
 
 ## Turn lifecycle
 
@@ -85,12 +96,14 @@ turn rebuilds the state from the recent transcript before applying new bookkeepi
    failure is reported to the Journal and leaves the old state untouched.
 6. A successful `scene` becomes a `scene.set` op, followed by the validated ops. Every op passes the evidence
    gate unless it came from adoption or a manual control.
-7. `applyOps` enforces the op limit, duplicate fingerprints, and the per-turn memory cap, then records chips,
-   proposals, errors, and warnings.
-8. State is saved to metadata; the receipt is attached to the message; the Journal gets a new entry.
+7. `applyOps` enforces the op limit, duplicate fingerprints, the per-turn memory cap, tracker locks and caps,
+   and then records chips, proposals, errors, and warnings. XP can cross a level threshold and carry the
+   remainder.
+8. State is saved to metadata; the receipt and snapshot are attached to the message; the Journal gets a new
+   entry. A failure stores its error receipt and snapshot too, so the turn can be retried.
 
-A chat switch during the network call discards the result. A timeline edit before the next pass triggers a
-rebuild from the last 30 turns instead of applying bookkeeping to stale facts.
+A chat switch during the network call discards the result. Editing or deleting a bookkept message restores the
+previous snapshot before re-running; old chats without snapshots trigger a rebuild from the last 30 turns.
 
 ## Director contract
 
@@ -102,9 +115,11 @@ The model must return one JSON object:
  "summary":"one or two sentences"}
 ```
 
-Supported operations: `scene.set`, `hero.resource`, `hero.tier`, `hero.level`, `hero.stat`, `hero.ability`,
-`hero.condition`, `name.grant`, `cast.meet`, `cast.update`, `cast.leave`, `thread.open`, `thread.resolve`,
-`memory.add`, `memory.archive`, `map.pin`, `map.move`.
+Supported operations: `scene.set`, `hero.resource`, `hero.tier`, `hero.level`, `hero.xp`, `hero.stat`,
+`hero.ability`, `hero.condition`, `name.grant`, `cast.meet`, `cast.update`, `cast.resource`, `cast.stat`,
+`cast.leave`, `thread.open`, `thread.resolve`, `memory.add`, `memory.archive`, `map.pin`, `map.move`.
+`cast.resource` and `cast.stat` resolve a person by id, name, alias, or designation; receipts carry the owner's
+name so an NPC change cannot be mistaken for the hero's.
 
 Parsing is forgiving about wrappers, keyed op objects, tag/type/action aliases, and top-level arrays, but
 validation is strict about shape: unknown ops are skipped, string fields are capped, numeric fields are
@@ -120,8 +135,10 @@ monster becomes a pending proposal until an explicit ritual grant passes.
 ## UI
 
 - `headerHtml` is a compact HUD: hero name/tier, scene, resources, active thread count, and dock toggle.
+  Tracker definitions with `header: false` stay out of it.
 - `dockHtml` renders eight icon-above-label tabs; below 760 px labels are hidden and icons remain tappable.
-- `panels.js` returns HTML strings only; all dynamic text is escaped with `esc`.
+- `panels.js` returns HTML strings only; all dynamic text is escaped with `esc`. Hero and NPC sheets share
+  tracker/stat editors. Settings edits world definitions; Journal renders the snapshot timeline and editor.
 - Forms are delegated at document level through `data-wf-form`; buttons through `data-wf-action`.
 - All CSS is scoped under `#wayfarer-*` or `.wf-*`, with light-theme overrides on `body.light`.
 - Animations are short and disabled under `prefers-reduced-motion`.
@@ -135,9 +152,12 @@ monster becomes a pending proposal until an explicit ritual grant passes.
 - `reasoning_effort: 'none'` is sent at the top level because the Nemotron server transport ignores a nested
   `reasoning` object and would otherwise spend the output budget on reasoning.
 - `setExtensionPrompt(PROMPT_KEY, text, 1, 4, false)` installs the bounded injection at chat depth 4.
-- The injection carries the exact hero sheet and a priority-20 `NARRATION` contract. The main model must not
-  name or quantify HP, MP, stamina, levels, XP, coins, tiers, checks, rolls, trackers, or status headers. Exact
-  values stay in the prompt because they are authoritative; the contract keeps them out of the prose.
+- The injection carries the exact hero sheet, present-NPC vitals, and a priority-20 `NARRATION` contract. The
+  main model must not name or quantify HP, MP, stamina, levels, XP, coins, tiers, checks, rolls, trackers, or
+  status headers. Exact values stay in the prompt because they are authoritative; the contract keeps them out
+  of the prose.
+- Open threads expose their age. At eight turns a deterministic d20 roll selects an overdue thread, and the
+  injection asks the model to let that promise intrude **in fiction** without naming a mechanic or die.
 - Resource receipts store the previous value and the signed change. `echoHtml` renders the delta as a chip,
   so mechanics are visible in the interface and absent from the story text.
 
@@ -147,5 +167,8 @@ monster becomes a pending proposal until an explicit ritual grant passes.
 - Invalid JSON: one repair call; if it still fails, no ops are applied.
 - Empty response: explicit `Director JSON invalid` error, with finish reason when available.
 - Chat switch during a call: result discarded; toast reports it.
+- Edited/deleted/swiped bookkept message: restore the previous snapshot, trim later receipts, then replay the
+  affected assistant turn and up to seven later assistant turns so a mid-chat edit leaves no stale tail. A
+  longer tail marks the timeline dirty and rebuilds once on the next turn. Chat text is never rewritten.
 - Import: normalized before replacement, then confirmed; malformed files leave the old state.
 - Unknown display data: text is escaped, unknown references are dropped, and empty panels show a hint.
