@@ -1,0 +1,11 @@
+{
+  "display_name": "Wayfarer",
+  "loading_order": 50,
+  "dependencies": [],
+  "minimum_client_version": "1.12.12",
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Loreweaver",
+  "version": "0.1.0",
+  "homePage": ""
+}

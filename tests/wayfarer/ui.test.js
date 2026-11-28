@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+
+import { createCampaign } from '../../public/scripts/extensions/wayfarer/src/schema.js';
+import { ensureEntity } from '../../public/scripts/extensions/wayfarer/src/entities.js';
+import { headerHtml } from '../../public/scripts/extensions/wayfarer/src/ui/header.js';
+import { panelHtml, presentNames } from '../../public/scripts/extensions/wayfarer/src/ui/panels.js';
+import { dockHtml, scrimHtml, TABS } from '../../public/scripts/extensions/wayfarer/src/ui/dock.js';
+
+function dom(html) {
+    return new JSDOM(html).window.document;
+}
+
+function campaign() {
+    return createCampaign({ heroName: 'Ashrith', title: 'The Ashen Crown', worldName: 'ReVardanis' });
+}
+
+test('dock exposes eight panels and starts dormant on Start', () => {
+    const state = createCampaign({ heroName: 'Ashrith' });
+    state.active = false;
+    assert.equal(TABS.length, 8);
+    assert.deepEqual(TABS.map(t => t.id), ['hero', 'map', 'threads', 'memory', 'cast', 'journal', 'settings', 'start']);
+    const doc = dom(dockHtml(state, {}));
+    assert.equal(doc.querySelectorAll('.wf-tab').length, 8);
+    assert.equal(doc.querySelector('.wf-tab.is-active').dataset.tab, 'start');
+    assert.match(doc.querySelector('.wf-dock-body').textContent, /Start a campaign/);
+    assert.match(doc.querySelector('.wf-foot-text').textContent, /Dormant/);
+});
+
+test('active dock defaults to Hero and marks the selected tab', () => {
+    const state = campaign();
+    const doc = dom(dockHtml(state, { tab: 'memory' }));
+    assert.equal(doc.querySelector('.wf-tab.is-active').dataset.tab, 'memory');
+    assert.match(doc.querySelector('[data-wf-form="memory"] textarea').getAttribute('placeholder'), /Record something the hero witnessed/);
+    assert.match(doc.querySelector('.wf-foot-count').textContent, /0 turns/);
+    assert.match(doc.querySelector('.wf-dock-head').textContent, /The Ashen Crown/);
+});
+
+test('the Start tab is reachable while a campaign is active', () => {
+    const state = campaign();
+    const doc = dom(dockHtml(state, { tab: 'start' }));
+    assert.equal(doc.querySelector('.wf-tab.is-active').dataset.tab, 'start');
+    assert.match(doc.querySelector('.wf-dock-body').textContent, /Start a new campaign/);
+    assert.match(doc.querySelector('.wf-dock-body').textContent, /replaces the current Wayfarer state/);
+    assert.match(doc.querySelector('[data-wf-form="start"] button[type="submit"]').textContent, /Start new campaign/);
+});
+
+test('dormant header offers the campaign entry point', () => {
+    const state = createCampaign({ heroName: 'Ashrith' });
+    state.active = false;
+    const doc = dom(headerHtml(state));
+    assert.match(doc.querySelector('.wf-dormant-copy').textContent, /dormant/);
+    assert.equal(doc.querySelector('[data-wf-action="start"]').textContent.trim(), 'Start campaign');
+});
+
+test('active header shows hero vitals, scene and quick actions', () => {
+    const state = campaign();
+    state.scene = { location: 'Broken Shrine', time: 'dusk', weather: 'ashfall', day: 3 };
+    state.hero.resources.hp.cur = 64;
+    const doc = dom(headerHtml(state, { busy: true, tab: 'hero' }));
+    assert.match(doc.querySelector('.wf-hero-name').textContent, /Ashrith/);
+    assert.match(doc.querySelector('.wf-hero-sub').textContent, /Common/);
+    assert.match(doc.querySelector('.wf-bar-num').textContent, /64\/100/);
+    assert.match(doc.querySelector('.wf-scene-loc').textContent, /Broken Shrine/);
+    assert.match(doc.querySelector('.wf-scene-sub').textContent, /dusk · ashfall/);
+    assert.equal(doc.querySelectorAll('.wf-hud-actions .wf-icon-btn').length, 5);
+    assert.ok(doc.querySelector('.wf-spinner'));
+    assert.match(doc.querySelector('.wf-hud-status').getAttribute('title'), /Director is reading/);
+});
+
+test('hero panel renders the sheet and its edit form', () => {
+    const state = campaign();
+    state.hero.aliases = ['Ash'];
+    state.hero.titles = ['the Unbroken'];
+    state.hero.notes = 'A quiet survivor.';
+    const doc = dom(panelHtml('hero', state));
+    assert.match(doc.querySelector('h2').textContent, /Ashrith/);
+    assert.match(doc.querySelector('.wf-aka').textContent, /Ash/);
+    assert.match(doc.querySelector('.wf-aka').textContent, /the Unbroken/);
+    assert.ok(doc.querySelector('[data-wf-form="hero"]'));
+    assert.equal(doc.querySelector('[name="designation"]').value, 'the protagonist');
+    assert.equal(doc.querySelector('[name="res_cur"]'), null);
+    assert.ok(doc.querySelector('[name="res_hp"]'));
+});
+
+test('map, threads, memory, cast, journal and settings panels expose their controls', () => {
+    const state = campaign();
+    const pins = dom(panelHtml('map', state));
+    assert.ok(pins.querySelector('[data-wf-form="pin"]'));
+    const threads = dom(panelHtml('threads', state));
+    assert.ok(threads.querySelector('[data-wf-form="thread"]'));
+    const memory = dom(panelHtml('memory', state));
+    assert.ok(memory.querySelector('[data-wf-form="memory"]'));
+    const cast = dom(panelHtml('cast', state));
+    assert.ok(cast.querySelector('[data-wf-form="cast"]'));
+    assert.ok(cast.querySelector('[data-wf-form="merge"]'));
+    const journal = dom(panelHtml('journal', state));
+    assert.ok(journal.querySelector('[data-wf-action="adopt"]'));
+    assert.ok(journal.querySelector('[data-wf-action="export"]'));
+    assert.ok(journal.querySelector('[data-wf-action="retry-director"]'));
+    const settings = dom(panelHtml('settings', state, { settings: { directorProfileId: 'p1', autoDirector: true, budget: 700, maxOps: 14, maxMemoryPerTurn: 5 }, profiles: [{ id: 'p1', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' }] }));
+    assert.ok(settings.querySelector('[data-wf-form="settings"]'));
+    assert.equal(settings.querySelector('[name="directorProfileId"]').value, 'p1');
+    assert.equal(settings.querySelector('[name="autoDirector"]').checked, true);
+    assert.equal(settings.querySelector('[name="budget"]').value, '700');
+});
+
+test('settings excludes paid and GLM profiles', () => {
+    const state = campaign();
+    const doc = dom(panelHtml('settings', state, {
+        settings: { directorProfileId: 'paid' },
+        profiles: [
+            { id: 'paid', name: 'Paid', model: 'openai/gpt-5' },
+            { id: 'glm', name: 'GLM', model: 'z-ai/glm-4.6' },
+            { id: 'free', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' },
+        ],
+    }));
+    const options = Array.from(doc.querySelectorAll('[name="directorProfileId"] option'));
+    assert.equal(options.length, 1);
+    assert.equal(options[0].value, 'free');
+});
+
+test('start panel is rendered for every tab while dormant', () => {
+    const state = campaign();
+    state.active = false;
+    for (const tab of TABS.map(t => t.id)) {
+        const doc = dom(panelHtml(tab, state));
+        assert.match(doc.body.textContent, /Start a campaign/);
+    }
+});
+
+test('adoption review is rendered from the journal view', () => {
+    const state = campaign();
+    const doc = dom(panelHtml('journal', state, {
+        adoption: { label: 'Adopt: ReVardanis', summary: 'A shrine and a warden.', counts: [{ label: 'cast', value: 1 }, { label: 'memories', value: 2 }] },
+    }));
+    const card = doc.querySelector('.wf-adoption');
+    assert.match(card.textContent, /Adopt: ReVardanis/);
+    assert.match(card.textContent, /1 cast/);
+    assert.ok(card.querySelector('[data-wf-action="apply-adoption"]'));
+});
+
+test('untrusted state is escaped before it reaches the DOM', () => {
+    const state = campaign();
+    state.hero.name = '<img src=x onerror=window.pwned=1>';
+    state.hero.notes = '<script>window.pwned=1</script>';
+    const doc = dom(panelHtml('hero', state));
+    assert.equal(doc.querySelector('script'), null);
+    assert.equal(doc.querySelector('img[src="x"]'), null);
+    assert.match(doc.querySelector('h2').textContent, /<img/);
+    assert.equal(doc.defaultView.pwned, undefined);
+});
+
+test('presentNames follows presence and skips stale entities', () => {
+    const state = campaign();
+    const npc = ensureEntity(state, { designation: 'the warden', name: 'Corvin Vale', seq: 1 });
+    state.present = [npc.id, 'missing', state.hero.id];
+    assert.deepEqual(presentNames(state), ['Corvin Vale', 'Ashrith']);
+});
+
+test('scrim is a single close target', () => {
+    const doc = dom(scrimHtml());
+    assert.equal(doc.querySelectorAll('.wf-scrim').length, 1);
+    assert.equal(doc.querySelector('.wf-scrim').dataset.wfAction, 'close');
+});
