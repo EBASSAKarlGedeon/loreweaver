@@ -14,11 +14,12 @@ import { normalizeAbility, preparePlayerAction } from './src/abilities.js';
 import { validateFormula } from './src/formula.js';
 import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } from './src/checks.js';
 import { buildDeathMessages, deathFromState } from './src/death.js';
+import { applyChronicle, chapterReady, chroniclerDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
 import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
 import { echoHtml, endingHtml } from './src/ui/components.js';
-import { debounce, safeStr, safeInt, clamp, uid, resolveAssistantIndex } from './src/util.js';
+import { debounce, safeStr, safeInt, clamp, uid, resolveAssistantIndex, truncate } from './src/util.js';
 
 const LOG = '[wayfarer]';
 const STATE_KEY = 'wayfarer';
@@ -35,6 +36,7 @@ let view = {
     snapshotIndex: -1,
     adoption: null,
     endingDismissed: false,
+    context: { tokens: 0, budget: DEFAULT_SETTINGS.budget, sections: [], dropped: [], omitted: 0 },
     characterName: '',
     userName: '',
 };
@@ -56,8 +58,15 @@ function profiles() {
         .map(p => ({ id: p.id, name: p.name || p.id, model: p.model || '' }));
 }
 
-function resolveProfileId() {
+function resolveProfileId(job = 'director') {
     const list = profiles();
+    if (job === 'chronicler') {
+        const chosen = list.find(p => p.id === settings.chroniclerProfileId);
+        if (chosen) return chosen.id;
+        // The chronicler is opt-in. Until a separate profile is chosen, it
+        // borrows the director's connection rather than silently disabling.
+        return resolveProfileId('director');
+    }
     const selected = list.find(p => p.id === settings.directorProfileId);
     if (selected) return selected.id;
     const fallback = list.find(p => p.id === DEFAULT_SETTINGS.directorProfileId) || list[0];
@@ -93,7 +102,9 @@ function loadSettings() {
     settings.checkDie = Number(settings.checkDie) === 100 ? 100 : 20;
     settings.checkMod = settings.checkMod === 'raw' ? 'raw' : 'dnd';
     settings.checkDc = clamp(settings.checkDc, 0, 100);
-    if (!resolveProfileId()) {
+    settings.chronicleEvery = clamp(Number(settings.chronicleEvery) || 6, 3, 12);
+    settings.autoChronicler = settings.autoChronicler !== false;
+    if (!resolveProfileId('director')) {
         view.error = 'No free connection profile is available. Add one in Connection Manager.';
     }
 }
@@ -223,6 +234,7 @@ function renderEnding() {
 
 function render() {
     if (!ensureDom()) return;
+    updateInjection();
     renderHeader();
     renderDock();
     renderEnding();
@@ -237,7 +249,6 @@ function render() {
         const hudHeight = dom.hud?.offsetHeight || 0;
         sheld.style.setProperty('--wf-hud-height', `${hudHeight}px`);
     }
-    updateInjection();
 }
 
 function toast(text, tone = '') {
@@ -253,8 +264,19 @@ function toast(text, tone = '') {
 function updateInjection() {
     const c = ctx();
     try {
-        const text = state.active ? buildInjection(state, { budget: settings.budget }).text : '';
-        c.setExtensionPrompt(PROMPT_KEY, text, 1, 4, false);
+        const built = state.active
+            ? buildInjection(state, { budget: settings.budget })
+            : { text: '', tokens: 0, omitted: 0, sections: [], dropped: [] };
+        view.context = {
+            tokens: built.tokens,
+            budget: settings.budget,
+            sections: built.sections,
+            dropped: built.dropped,
+            omitted: built.omitted,
+            text: built.text,
+            at: new Date().toISOString(),
+        };
+        c.setExtensionPrompt(PROMPT_KEY, built.text, 1, 4, false);
     } catch (error) {
         console.warn(LOG, 'prompt injection failed', error);
     }
@@ -510,6 +532,71 @@ async function writeDeathScene(index) {
     }
 }
 
+async function chronicleTurn(index, { seq = 0 } = {}) {
+    const runState = state;
+    const profileId = resolveProfileId('chronicler');
+    if (!profileId) return { ok: false, error: 'No free chronicler profile is available.' };
+    if (!state.chronicle) state.chronicle = { scenes: [], chapters: [], lastSeq: 0, dirty: false, lastError: '', lastAt: null };
+    const chat = ctx().chat || [];
+    const chronicle = state.chronicle;
+    const last = chronicle.scenes[chronicle.scenes.length - 1];
+    const lastTo = Number(last?.sourceTo);
+    const from = last
+        ? (Number.isFinite(lastTo) ? Math.max(0, Math.min(lastTo + 1, index)) : 0)
+        : Math.max(0, index - 7);
+    const chapter = chapterReady(chronicle);
+    try {
+        const result = await runChronicler({
+            transport,
+            profileId,
+            state,
+            chat,
+            messageIndex: index,
+            chapter,
+            maxTokens: 900,
+        });
+        if (state !== runState || !state.active) return { ok: false, stale: true };
+        const scene = applyChronicle(state, result, { seq, from, to: index });
+        if (!scene) return { ok: false, empty: true };
+        saveState();
+        return { ok: true, scene, chapter: result.chapter };
+    } catch (error) {
+        if (state !== runState) return { ok: false, stale: true };
+        const message = safeStr(error?.message || error, 500);
+        // An empty slice is not a failure worth retrying every turn.
+        if (!/no new transcript/i.test(message)) markChronicleDirty(state, message);
+        else {
+            state.chronicle.lastError = message;
+            state.chronicle.lastAt = new Date().toISOString();
+        }
+        saveState();
+        return { ok: false, error: message };
+    }
+}
+
+async function chronicleNow() {
+    if (!state.active || view.busy) return;
+    const index = lastAssistantIndex();
+    if (index < 0) {
+        toast('There is no completed turn to chronicle yet.', 'warn');
+        return;
+    }
+    const runState = state;
+    const seq = Math.max(1, state.seq || 1);
+    view.busy = true;
+    render();
+    try {
+        const result = await chronicleTurn(index, { seq });
+        if (state !== runState) return;
+        if (result.ok) toast('Chronicle updated: ' + truncate(result.scene.title, 60));
+        else if (result.empty) toast('The chronicle already covers this turn.', 'warn');
+        else toast(result.error || 'The chronicler could not read this scene.', 'warn');
+    } finally {
+        view.busy = false;
+        render();
+    }
+}
+
 async function runTurn(index, expectedState = state) {
     if (expectedState !== state || !state.active || state.death || view.busy) return;
     const runState = state;
@@ -571,6 +658,12 @@ async function runTurn(index, expectedState = state) {
         state.director.mode = result.strictUsed ? 'strict' : 'turn';
         const ending = deathFromState(state, state.hero, { messageIndex: index });
         if (ending) state.death = ending;
+        let chronicleScene = null;
+        if (!ending && settings.autoChronicler !== false && chroniclerDue(state, { every: settings.chronicleEvery })) {
+            const chronicleResult = await chronicleTurn(index, { seq });
+            if (state !== runState || !state.active) return;
+            if (chronicleResult.ok) chronicleScene = chronicleResult.scene;
+        }
         const chips = [
             ...(pending.check ? [checkChip(pending.check)] : []),
             ...(pending.action?.chips || []),
@@ -602,7 +695,8 @@ async function runTurn(index, expectedState = state) {
         addEcho(index);
         render();
         if (ending) await writeDeathScene(index);
-        toast(`Turn ${seq} recorded…`, opResult.errors.length ? 'warn' : '');
+        const chronicleNote = chronicleScene ? ` · ${truncate(chronicleScene.title, 42)}` : '';
+        toast(`Turn ${seq} recorded${chronicleNote}…`, opResult.errors.length ? 'warn' : '');
     } catch (error) {
         if (state !== runState || !state.active) return;
         // The director never saw the table change. Put the player's check and
@@ -1224,6 +1318,9 @@ function handleForm(form) {
         }
         case 'settings': {
             settings.directorProfileId = safeStr(data.directorProfileId, 80) || settings.directorProfileId;
+            settings.chroniclerProfileId = safeStr(data.chroniclerProfileId, 80);
+            settings.autoChronicler = data.autoChronicler === 'on';
+            settings.chronicleEvery = clamp(data.chronicleEvery, 3, 12);
             settings.autoDirector = data.autoDirector === 'on';
             settings.strict = data.strict === 'on';
             settings.showEchoes = data.showEchoes === 'on';
@@ -1436,6 +1533,9 @@ function handleAction(action, target) {
             break;
         case 'import':
             importState();
+            break;
+        case 'chronicle-now':
+            chronicleNow();
             break;
         case 'retry-director': {
             // A failed pass leaves lastMessageIndex on the previous successful

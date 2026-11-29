@@ -4,6 +4,7 @@ import { defaultTrackerDefinitions, ensureTrackerDefinitionsForResources, normal
 import { normalizeAbilities, normalizeAction, normalizeBoost } from './abilities.js';
 import { normalizeCheck } from './checks.js';
 import { deathFromState, normalizeDeath } from './death.js';
+import { defaultChronicle, normalizeChronicle } from './chronicle.js';
 
 export function createEntity({ kind = 'npc', designation = '', name = '', tier = 'Common', avatar = '', notes = '' } = {}) {
     return {
@@ -47,6 +48,7 @@ export function defaultState() {
         map: { pins: [], regions: [] },
         threads: [],
         memory: [],
+        chronicle: defaultChronicle(),
         journal: [],
         proposals: [],
         seq: 0,
@@ -148,6 +150,7 @@ export function normalizeState(raw) {
         evidence: safeStr(thread.evidence, 600),
         notes: safeStr(thread.notes, 1000),
     }));
+    state.chronicle = normalizeChronicle(raw.chronicle);
     state.memory = asArray(raw.memory).map(memory => ({
         id: safeStr(memory.id || uid('mem'), 60),
         text: safeStr(memory.text || '', 800),

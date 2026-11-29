@@ -28,7 +28,7 @@ function populated() {
 test('buildInjection is empty while dormant', () => {
     const state = createCampaign({ heroName: 'Ashrith' });
     state.active = false;
-    assert.deepEqual(buildInjection(state), { text: '', tokens: 0, omitted: 0 });
+    assert.deepEqual(buildInjection(state), { text: '', tokens: 0, omitted: 0, sections: [], dropped: [] });
 });
 
 test('buildInjection includes scene, hero, present, threads, memory and ritual rule', () => {

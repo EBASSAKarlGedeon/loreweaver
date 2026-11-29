@@ -1910,3 +1910,94 @@ body.light .wf-form select option {
     background: #f7f3ea;
     color: #2b2721;
 }
+
+/* ---------- chronicle and context budget -------------------------------- */
+
+.wf-chronicle-actions {
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.wf-chapter {
+    border-left: 2px solid var(--wf-gold);
+    background: color-mix(in srgb, var(--wf-gold) 7%, var(--wf-panel));
+}
+
+.wf-chapter .wf-card-head b {
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    font-size: 11px;
+}
+
+.wf-scene {
+    border-left: 1px solid color-mix(in srgb, var(--wf-gold) 55%, transparent);
+}
+
+.wf-scene .wf-prose {
+    margin: 6px 0 0;
+    line-height: 1.55;
+}
+
+.wf-context {
+    display: grid;
+    gap: 8px;
+}
+
+.wf-context-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.wf-context-head span {
+    color: var(--wf-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.wf-context-bar {
+    height: 5px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wf-ink) 10%, transparent);
+}
+
+.wf-context-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--wf-gold), color-mix(in srgb, var(--wf-gold) 55%, var(--wf-green)));
+    transition: width 180ms ease;
+}
+
+.wf-context-dropped {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+body.light .wf-context-bar {
+    background: rgba(40, 35, 28, 0.12);
+}
+
+
+.wf-context-preview pre {
+    max-height: 220px;
+    overflow: auto;
+    margin: 8px 0 0;
+    padding: 9px 10px;
+    border: 1px solid var(--wf-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wf-sheet-solid) 82%, transparent);
+    color: var(--wf-ink);
+    font-family: var(--monoFontFamily, ui-monospace, monospace);
+    font-size: 10.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+

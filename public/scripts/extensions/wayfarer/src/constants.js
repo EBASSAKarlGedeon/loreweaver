@@ -36,6 +36,9 @@ export const TEMPLATES = {
 
 export const DEFAULT_SETTINGS = {
     directorProfileId: '432b3e02-09e4-4bf0-a93c-662c9f8d5f7c',
+    chroniclerProfileId: '',
+    autoChronicler: true,
+    chronicleEvery: 6,
     strict: false,
     autoDirector: true,
     budget: 700,

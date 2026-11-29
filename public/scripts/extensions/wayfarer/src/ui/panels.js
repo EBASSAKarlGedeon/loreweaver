@@ -175,6 +175,39 @@ function threadsPanel(state) {
         ${section('Resolved', closedBody, { className: 'wf-section--muted' })}`;
 }
 
+function chroniclePanel(state, view) {
+    const chronicle = state.chronicle || {};
+    const scenes = (chronicle.scenes || []).slice().reverse();
+    const chapters = (chronicle.chapters || []).slice().reverse();
+    const chapterCards = chapters.slice(0, 3).map(chapter => `<article class="wf-card wf-chapter">
+        <div class="wf-card-head"><b>${esc(chapter.title)}</b>${pill('chapter')}</div>
+        <div class="wf-meta-line">turns ${esc(chapter.fromSeq)}–${esc(chapter.toSeq)} · ${esc((chapter.sceneIds || []).length)} scenes</div>
+        <p class="wf-prose">${esc(chapter.summary)}</p>
+    </article>`).join('');
+    const sceneCards = scenes.slice(0, 6).map(scene => {
+        const people = (scene.participants || []).map(person => person.name).filter(Boolean).join(', ');
+        return `<article class="wf-card wf-scene">
+            <div class="wf-card-head"><b>${esc(scene.title)}</b><span class="wf-meta-line">turn ${esc(scene.closedSeq)}</span></div>
+            <div class="wf-meta-line">${[scene.location, people].filter(Boolean).map(esc).join(' · ') || 'unmapped'}</div>
+            <p class="wf-prose">${esc(scene.summary)}</p>
+        </article>`;
+    }).join('');
+    const status = chronicle.dirty
+        ? `<p class="wf-error">The last scene could not be written${chronicle.lastError ? `: ${esc(truncate(chronicle.lastError, 220))}` : '.'} It will retry on the next turn.</p>`
+        : '';
+    const body = scenes.length
+        ? `${chapterCards}${sceneCards}${scenes.length > 6 ? `<p class="wf-muted wf-small">Showing the latest 6 of ${esc(scenes.length)} scenes.</p>` : ''}`
+        : empty('No chronicle yet.', 'Every few turns the chronicler turns the transcript into a scene card.');
+    return section(`Story so far${scenes.length ? ` (${scenes.length})` : ''}`, `
+        <div class="wf-form-row wf-chronicle-actions">
+            <button class="wf-btn wf-btn--small" data-wf-action="chronicle-now" ${view.busy ? 'disabled' : ''}>Chronicle now</button>
+            <span class="wf-muted wf-small">${chronicle.lastAt ? 'last pass ' + esc(new Date(chronicle.lastAt).toLocaleString()) : 'derived from turns; rewinds with state'}</span>
+        </div>
+        ${status}
+        ${body}
+    `);
+}
+
 function memoryPanel(state, view) {
     const filter = view.memoryFilter || 'all';
     let memories = (state.memory || []).slice().reverse();
@@ -197,6 +230,7 @@ function memoryPanel(state, view) {
         </article>`;
     }).join('') : empty('Nothing witnessed yet.', 'Memory records what a character actually saw, not everything that happened.');
     return `
+        ${chroniclePanel(state, view)}
         <div class="wf-segmented">${filters}</div>
         ${body}
         <form class="wf-form" data-wf-form="memory">
@@ -370,6 +404,13 @@ function settingsPanel(state, view) {
         .filter(p => !/glm/i.test(p.name || '') && !/glm/i.test(p.model || ''));
     const selected = profiles.find(p => p.id === settings.directorProfileId) || profiles[0];
     const profileOptions = profiles.map(p => `<option value="${esc(p.id)}" ${selected?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('');
+    const chroniclerOptions = `<option value="">Same as the director</option>${profiles.map(p => `<option value="${esc(p.id)}" ${settings.chroniclerProfileId === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}`;
+    const context = view.context || {};
+    const tokens = Number(context.tokens) || 0;
+    const tokenBudget = Number(context.budget) || 700;
+    const pct = Math.min(100, Math.round((tokens / Math.max(1, tokenBudget)) * 100));
+    const included = (context.sections || []).map(item => pill(item.id, 'accent')).join('');
+    const dropped = (context.dropped || []).map(id => pill(id, 'warn')).join('');
     const active = state.active;
     const defs = trackerDefinitions(state);
     const definitionCards = defs.map(def => `<details class="wf-tracker-def-card"><summary><b>${esc(def.label)}</b><small>${esc(def.scope)}${def.role ? ` · ${esc(def.role)}` : ''} · ${def.unlimited ? 'unlimited' : def.maxFormula ? `formula ${esc(def.maxFormula)}` : `max ${esc(def.max)}`}${def.locked ? ' · locked' : ''}</small></summary>${trackerDefinitionForm(state, def)}</details>`).join('');
@@ -391,9 +432,23 @@ function settingsPanel(state, view) {
                 <label>Injection budget <input type="number" name="budget" value="${esc(settings.budget ?? 700)}" min="200" max="700"></label>
                 <label>Max ops <input type="number" name="maxOps" value="${esc(settings.maxOps ?? 14)}" min="4" max="14"></label>
                 <label>Memory cap / turn <input type="number" name="maxMemoryPerTurn" value="${esc(settings.maxMemoryPerTurn ?? 5)}" min="1" max="5"></label>
+                <label class="wf-form-wide">Chronicler profile<select name="chroniclerProfileId">${chroniclerOptions}</select></label>
+                <label class="wf-check"><input type="checkbox" name="autoChronicler" ${settings.autoChronicler !== false ? 'checked' : ''}> Keep a scene chronicle</label>
+                <label>Chronicle every <input type="number" name="chronicleEvery" value="${esc(settings.chronicleEvery ?? 6)}" min="3" max="12"> turns</label>
                 <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save settings</button></div>
             </form>
             <p class="wf-muted wf-small">Only free profiles are listed. The director defaults to OpenRouter Nemotron free; GLM Flash is never used.</p>
+        `)}
+        ${section('Context', `
+            <div class="wf-context" aria-label="Context budget">
+                <div class="wf-context-head"><b>${esc(tokens)} / ${esc(tokenBudget)} tokens</b><span>${esc(pct)}%</span></div>
+                <div class="wf-context-bar"><span style="width:${esc(pct)}%"></span></div>
+                <div class="wf-pills">${included || '<span class="wf-muted wf-small">Nothing injected yet.</span>'}</div>
+                ${dropped ? `<div class="wf-context-dropped"><span class="wf-muted wf-small">Dropped for budget:</span>${dropped}</div>` : ''}
+                ${context.omitted ? `<p class="wf-muted wf-small">${esc(context.omitted)} lines omitted or trimmed.</p>` : ''}
+                <p class="wf-muted wf-small">Exact state is packed by priority; the narration contract is always last.</p>
+                <details class="wf-details wf-context-preview"><summary>${icon('eye')} Preview injection</summary><pre>${esc(context.text || '')}</pre></details>
+            </div>
         `)}
         ${section('Referee', `
             <form class="wf-form wf-form--grid" data-wf-form="referee">

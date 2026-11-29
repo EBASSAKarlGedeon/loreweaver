@@ -95,6 +95,7 @@ test('map, threads, memory, cast, journal and settings panels expose their contr
     assert.ok(threads.querySelector('[data-wf-form="thread"]'));
     const memory = dom(panelHtml('memory', state));
     assert.ok(memory.querySelector('[data-wf-form="memory"]'));
+    assert.ok(memory.querySelector('[data-wf-action="chronicle-now"]'));
     const cast = dom(panelHtml('cast', state));
     assert.ok(cast.querySelector('[data-wf-form="cast"]'));
     assert.ok(cast.querySelector('[data-wf-form="merge"]'));
@@ -107,6 +108,22 @@ test('map, threads, memory, cast, journal and settings panels expose their contr
     assert.equal(settings.querySelector('[name="directorProfileId"]').value, 'p1');
     assert.equal(settings.querySelector('[name="autoDirector"]').checked, true);
     assert.equal(settings.querySelector('[name="budget"]').value, '700');
+    assert.ok(settings.querySelector('[name="chroniclerProfileId"]'));
+    assert.equal(settings.querySelector('[name="autoChronicler"]').checked, true);
+    assert.equal(settings.querySelector('[name="chronicleEvery"]').value, '6');
+    assert.ok(settings.querySelector('.wf-context'));
+});
+
+test('chronicle scenes and chapters render as escaped story cards', () => {
+    const state = campaign();
+    state.chronicle.scenes = [{ id: 's1', title: '<The Bell>', summary: 'A bell answers & the floor opens.', location: 'Broken Shrine', participants: [{ id: 'npc', name: 'Corvin' }], closedSeq: 6 }];
+    state.chronicle.chapters = [{ id: 'c1', title: 'Ash and Iron', summary: 'The shrine yields its bell.', fromSeq: 1, toSeq: 6, sceneIds: ['s1'] }];
+    const doc = dom(panelHtml('memory', state, { busy: true }));
+    assert.match(doc.querySelector('.wf-chapter').textContent, /Ash and Iron/);
+    assert.match(doc.querySelector('.wf-scene').textContent, /A bell answers & the floor opens/);
+    assert.match(doc.querySelector('.wf-scene').textContent, /Broken Shrine · Corvin/);
+    assert.equal(doc.querySelector('.wf-scene b').innerHTML, '&lt;The Bell&gt;');
+    assert.equal(doc.querySelector('[data-wf-action="chronicle-now"]').disabled, true);
 });
 
 test('settings excludes paid and GLM profiles', () => {
