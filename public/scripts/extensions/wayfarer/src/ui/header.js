@@ -14,13 +14,16 @@ export function headerHtml(state, { busy = false, error = '', tab = 'hero' } = {
     const scene = state.scene || {};
     const sceneBits = [scene.location, scene.time, scene.weather].filter(Boolean);
     const status = busy ? 'busy' : error ? 'error' : '';
-    return `<div class="wf-hud-inner">
+    const check = state.lastCheck || state.pendingCheck;
+    const death = state.death;
+    return `<div class="wf-hud-inner${death ? ' is-dead' : ''}">
         <button class="wf-hero-chip" data-wf-action="open" data-wf-tab="hero" title="Open the hero sheet">
             ${avatarHtml(hero, { size: 'sm' })}
             <span class="wf-hero-id">
                 <span class="wf-hero-name">${esc(displayName(hero))}</span>
                 <span class="wf-hero-sub">${esc(hero.tier || 'Unranked')}${hero.level ? ` · L${esc(hero.level)}` : ''}</span>
             </span>
+            ${death ? '<span class="wf-death-badge">FALLEN</span>' : ''}
         </button>
         <div class="wf-hud-vitals">${barsHtml(hero, state, { headerOnly: true })}</div>
         <div class="wf-hud-scene">
@@ -28,6 +31,7 @@ export function headerHtml(state, { busy = false, error = '', tab = 'hero' } = {
             <span class="wf-scene-sub">${esc([scene.time, scene.weather].filter(Boolean).join(' · ') || `Day ${scene.day || 1}`)}</span>
         </div>
         <div class="wf-hud-actions">
+            ${check ? `<button class="wf-icon-btn wf-check-pip ${check.success || check.critical ? 'is-up' : 'is-down'}" data-wf-action="open" data-wf-tab="hero" title="${esc((check.stat || 'check').toUpperCase())} check: ${esc(check.total)} vs DC ${esc(check.dc)}">${icon('dice-d20')}<span>${esc(check.roll)}</span></button>` : ''}
             <button class="wf-icon-btn" data-wf-action="open" data-wf-tab="map" title="Map">${icon('map')}</button>
             <button class="wf-icon-btn" data-wf-action="open" data-wf-tab="threads" title="Threads">${icon('diagram-project')}</button>
             <button class="wf-icon-btn" data-wf-action="open" data-wf-tab="memory" title="Memory">${icon('brain')}</button>

@@ -3,6 +3,7 @@
 
 #wayfarer-hud,
 #wayfarer-dock,
+#wayfarer-ending,
 .wf-echo,
 #wayfarer-toast {
     --wf-gold: #c9a86a;
@@ -1436,6 +1437,23 @@
 .wf-chip-delta--up { color: var(--wf-green); }
 .wf-chip-delta--down { color: #d98a82; }
 
+.wf-chip--check {
+    color: var(--wf-gold);
+    border-color: color-mix(in srgb, var(--wf-gold) 42%, var(--wf-border));
+    background: color-mix(in srgb, var(--wf-gold) 8%, transparent);
+}
+
+.wf-chip--ability {
+    color: #b9c9d6;
+    border-color: rgba(150, 180, 205, 0.32);
+}
+
+.wf-chip--death {
+    color: #e0a39c;
+    border-color: rgba(200, 90, 80, 0.5);
+    background: rgba(120, 30, 26, 0.16);
+}
+
 .wf-chip--error { color: #d98a82; border-color: rgba(200, 90, 80, 0.4); }
 .wf-chip--system { color: #9fb7c9; }
 .wf-chip--more { opacity: 0.7; }
@@ -1473,6 +1491,293 @@
 #wayfarer-toast.wf-toast--danger { border-color: rgba(200, 90, 80, 0.55); }
 #wayfarer-toast.wf-toast--warn { border-color: rgba(200, 160, 90, 0.5); }
 
+/* ---------- referee, abilities, and the last page ---------------------- */
+
+.wf-death-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    margin-left: 6px;
+    border: 1px solid rgba(200, 90, 80, 0.55);
+    border-radius: 999px;
+    color: #e0a39c;
+    background: rgba(120, 30, 26, 0.22);
+    font-size: 0.56rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+}
+
+.wf-check-pip {
+    position: relative;
+    color: var(--wf-gold);
+}
+
+.wf-check-pip span {
+    position: absolute;
+    right: -2px;
+    bottom: 1px;
+    min-width: 13px;
+    padding: 0 2px;
+    border-radius: 999px;
+    background: var(--wf-panel-solid);
+    font-size: 0.48rem;
+    line-height: 12px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.wf-check-pip.is-up { color: var(--wf-green); }
+.wf-check-pip.is-down { color: #d98a82; }
+
+.wf-check-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--wf-gold) 30%, var(--wf-border));
+    border-radius: var(--wf-radius);
+    background: linear-gradient(120deg, color-mix(in srgb, var(--wf-gold) 10%, transparent), transparent 65%);
+}
+
+.wf-check-card--down {
+    border-color: rgba(200, 90, 80, 0.45);
+    background: linear-gradient(120deg, rgba(120, 30, 26, 0.16), transparent 65%);
+}
+
+.wf-check-main {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+}
+
+.wf-check-die {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    border: 1px solid color-mix(in srgb, var(--wf-gold) 55%, var(--wf-border));
+    border-radius: 8px 8px 8px 2px;
+    color: var(--wf-gold);
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.wf-check-main b {
+    display: block;
+    font-size: 0.68rem;
+    letter-spacing: 0.09em;
+}
+
+.wf-check-main small,
+.wf-check-meta {
+    display: block;
+    color: var(--wf-muted);
+    font-size: 0.65rem;
+}
+
+.wf-check-meta { font-variant-numeric: tabular-nums; }
+
+.wf-pending-check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 7px 9px;
+    border: 1px dashed color-mix(in srgb, var(--wf-gold) 40%, var(--wf-border));
+    border-radius: 8px;
+    color: var(--wf-muted);
+    font-size: 0.68rem;
+}
+
+.wf-pending-check span { display: inline-flex; align-items: center; gap: 6px; }
+
+.wf-ability-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+}
+
+.wf-ability-row {
+    padding: 8px 9px;
+    border: 1px solid color-mix(in srgb, var(--wf-border) 82%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wf-ink) 3%, transparent);
+}
+
+.wf-ability-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.wf-ability-head b { display: block; font-size: 0.74rem; }
+.wf-ability-head small { display: block; color: var(--wf-muted); font-size: 0.62rem; }
+
+.wf-ability-form {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--wf-border) 65%, transparent);
+}
+
+.wf-ability-edit { margin-top: 5px; }
+
+.wf-award {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 2px 9px;
+    border: 1px solid color-mix(in srgb, var(--wf-gold) 48%, var(--wf-border));
+    border-radius: 999px;
+    color: var(--wf-gold);
+    background: color-mix(in srgb, var(--wf-gold) 10%, transparent);
+    font-size: 0.64rem;
+}
+
+.wf-award b {
+    font-size: 0.5rem;
+    letter-spacing: 0.08em;
+    opacity: 0.75;
+}
+
+#wayfarer-ending {
+    position: absolute;
+    inset: var(--wf-hud-height, 54px) 0 0;
+    z-index: 3050;
+    display: none;
+    place-items: center;
+    padding: 28px 18px;
+    overflow-y: auto;
+    background:
+        radial-gradient(80% 100% at 50% 0%, rgba(130, 44, 36, 0.2), transparent 65%),
+        rgba(7, 8, 10, 0.78);
+    backdrop-filter: blur(4px);
+}
+
+#wayfarer-ending.is-open { display: grid; }
+
+.wf-ending-card {
+    width: min(560px, 100%);
+    padding: 26px 28px 22px;
+    border: 1px solid color-mix(in srgb, var(--wf-gold) 34%, var(--wf-border));
+    border-radius: calc(var(--wf-radius) + 4px);
+    background:
+        linear-gradient(160deg, rgba(201, 168, 106, 0.08), transparent 44%),
+        var(--wf-panel-solid);
+    box-shadow: 0 22px 70px rgba(0, 0, 0, 0.55);
+    text-align: center;
+}
+
+.wf-ending-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 10px;
+    border: 1px solid rgba(200, 90, 80, 0.45);
+    border-radius: 50%;
+    color: #cf8a82;
+    background: rgba(120, 30, 26, 0.18);
+}
+
+.wf-ending-kicker {
+    margin: 0 0 4px;
+    color: var(--wf-gold);
+    font-size: 0.58rem;
+    letter-spacing: 0.2em;
+    font-weight: 700;
+}
+
+.wf-ending-card h2 {
+    margin: 0 0 4px;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 1.45rem;
+    font-weight: 500;
+}
+
+.wf-ending-prose {
+    margin: 18px 0 16px;
+    text-align: left;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 0.94rem;
+    line-height: 1.72;
+    color: color-mix(in srgb, var(--wf-ink) 92%, var(--wf-gold));
+}
+
+.wf-ending-prose p { margin: 0 0 0.85em; }
+.wf-ending-prose p:last-child { margin-bottom: 0; }
+
+.wf-ending-wait {
+    margin: 22px 0;
+    color: var(--wf-muted);
+    font-size: 0.72rem;
+    animation: wf-breathe 2.4s ease-in-out infinite;
+}
+
+.wf-ending-note {
+    margin: 14px 0 0;
+    color: var(--wf-muted);
+    font-size: 0.62rem;
+}
+
+@keyframes wf-breathe {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
+}
+
+.wf-death-card {
+    padding: 14px;
+    border: 1px solid rgba(200, 90, 80, 0.35);
+    border-radius: var(--wf-radius);
+    background: linear-gradient(140deg, rgba(120, 30, 26, 0.14), transparent 70%);
+}
+
+.wf-death-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.wf-death-head span {
+    color: #cf8a82;
+    font-size: 0.58rem;
+    letter-spacing: 0.14em;
+    font-weight: 700;
+}
+
+.wf-dock-death {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 9px 12px;
+    border: 0;
+    border-bottom: 1px solid rgba(200, 90, 80, 0.3);
+    color: #e0a39c;
+    background: rgba(120, 30, 26, 0.14);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.wf-dock-death b { display: block; font-size: 0.72rem; }
+.wf-dock-death small { display: block; color: var(--wf-muted); font-size: 0.6rem; }
+
+#send_form.wf-composer-locked { opacity: 0.6; }
+#send_form.wf-composer-locked #send_textarea { cursor: not-allowed; }
+
 /* ---------- responsive --------------------------------------------------- */
 
 /* The chat column is often ~640px even on a wide screen, so respond to the
@@ -1496,6 +1801,7 @@
 @media (max-width: 1200px) {
     #wayfarer-hud,
     #wayfarer-dock,
+    #wayfarer-ending,
     .wf-echo,
     #sheld { --wf-dock-width: 340px; }
 }

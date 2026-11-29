@@ -1,8 +1,10 @@
 import { esc, safeStr, truncate } from '../util.js';
 import { displayName, presentEntities } from '../entities.js';
-import { trackerDefinitions } from '../trackers.js';
+import { trackerDefinitions, visibleTrackers } from '../trackers.js';
 import { threadPressure } from '../snapshot.js';
-import { avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
+import { effectiveStats } from '../abilities.js';
+import { checkOutcome } from '../checks.js';
+import { abilityList, avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
 
 function trackerAddForm(owner, label = 'Add tracker') {
     return `<details class="wf-details wf-tracker-add"><summary>${icon('plus')} ${esc(label)}</summary>
@@ -29,14 +31,51 @@ function statAddForm(owner, label = 'Add stat') {
     </details>`;
 }
 
-function heroPanel(state) {
+function minus(value) {
+    const number = Number(value) || 0;
+    return number < 0 ? `−${Math.abs(number)}` : `+${number}`;
+}
+
+function checkCard(check) {
+    if (!check) return '';
+    const tone = check.critical || check.success ? 'up' : 'down';
+    const parts = [`d${check.die} ${check.roll}`, `${minus(check.modifier)} stat`];
+    if (check.bonus) parts.push(`${minus(check.bonus)} ability`);
+    if (check.spendBonus) parts.push(`${minus(check.spendBonus)} effort`);
+    return `<div class="wf-check-card wf-check-card--${tone}">
+        <div class="wf-check-main"><span class="wf-check-die">${esc(check.roll)}</span><div><b>${esc((check.stat || 'check').toUpperCase())} CHECK</b><small>${esc(check.total)} vs DC ${esc(check.dc)} · ${esc(checkOutcome(check))}</small></div></div>
+        <div class="wf-check-meta">${esc(parts.join(' · '))}${check.spendKey ? ` · spent ${esc(check.spendKey)} ${esc(check.spendAmount)}` : ''}</div>
+    </div>`;
+}
+
+function checkForm(state, view = {}) {
+    const settings = view.settings || {};
+    const stats = Object.entries(effectiveStats(state.hero));
+    if (!stats.length) return '<p class="wf-muted wf-small">Add a stat to the hero sheet before using the referee.</p>';
+    const trackers = visibleTrackers(state, state.hero, { includeHidden: true }).filter(item => !item.def.unlimited && item.def.role !== 'life');
+    const spends = trackers.map(item => `<option value="${esc(item.key)}">${esc(item.resource.label || item.key)} (${esc(item.resource.cur)})</option>`).join('');
+    const statOptions = stats.map(([key, value]) => `<option value="${esc(key)}">${esc(key)} ${esc(value)}</option>`).join('');
+    const pending = state.pendingCheck ? `<div class="wf-pending-check"><span>${icon('hourglass-half')} Waiting for the next reply</span><button class="wf-btn wf-btn--small wf-btn--ghost" type="button" data-wf-action="cancel-check">Cancel</button></div>` : '';
+    return `${pending}
+    <form class="wf-form wf-form--grid" data-wf-form="check">
+        <label>Stat<select name="stat">${statOptions}</select></label>
+        <label>DC<input type="number" name="dc" value="${esc(settings.checkDc ?? 12)}" min="0"></label>
+        <label>Die<select name="die"><option value="20" ${(settings.checkDie ?? 20) === 20 ? 'selected' : ''}>d20</option><option value="100" ${settings.checkDie === 100 ? 'selected' : ''}>d100</option></select></label>
+        <label>Modifier<select name="mode"><option value="dnd" ${(settings.checkMod || 'dnd') === 'dnd' ? 'selected' : ''}>d20 modifier</option><option value="raw" ${settings.checkMod === 'raw' ? 'selected' : ''}>raw stat</option></select></label>
+        <label>Effort tracker<select name="spendKey"><option value="">none</option>${spends}</select></label>
+        <label>Effort amount<input type="number" name="spendAmount" value="0" min="0"></label>
+        <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">${icon('dice-d20')} Roll check</button></div>
+    </form>
+    <p class="wf-muted wf-small">The roll is yours, not the model's. The result enters the next reply before it is written; the prose never names the die or the number.</p>`;
+}
+
+function heroPanel(state, view = {}) {
     const hero = state.hero;
     const trackers = trackerDefinitions(state);
     const aliases = (hero.aliases || []).map(a => pill(a)).join('');
     const titles = (hero.titles || []).map(t => pill(t, 'title')).join('');
-    const abilities = (hero.abilities || []).length
-        ? `<ul class="wf-list">${hero.abilities.map(ab => `<li><b>${esc(ab.name)}</b>${ab.text ? `<small>${esc(truncate(ab.text, 180))}</small>` : ''}</li>`).join('')}</ul>`
-        : empty('No abilities recorded yet.', 'The director adds them when the fiction grants them.');
+    const abilities = abilityList(hero, 'hero');
+    const lastCheck = state.pendingCheck || state.lastCheck;
     const conditions = (hero.conditions || []).length
         ? `<div class="wf-pills">${hero.conditions.map(c => pill(c, 'warn')).join('')}</div>`
         : '<p class="wf-muted">No conditions.</p>';
@@ -53,6 +92,8 @@ function heroPanel(state) {
         ${aliases || titles ? `<div class="wf-aka">${aliases}${titles}</div>` : ''}
         ${barsHtml(hero, state)}
         ${xp}
+        ${lastCheck ? checkCard(lastCheck) : ''}
+        ${section('Referee', checkForm(state, view))}
         ${section('Stats', statGrid(hero) || '<p class="wf-muted">No numeric stats in this world.</p>', { action: '<button class="wf-btn wf-btn--small" data-wf-action="level-up">Level up</button>' })}
         ${section('Abilities', abilities)}
         ${section('Conditions', conditions)}
@@ -182,6 +223,7 @@ function castPanel(state, view) {
             ${barsHtml(entity, state)}
             ${statGrid(entity)}
             ${(entity.conditions || []).length ? `<div class="wf-pills">${entity.conditions.map(c => pill(c, 'warn')).join('')}</div>` : ''}
+            ${abilityList(entity, entity.id)}
             ${entity.notes ? `<p class="wf-prose">${esc(entity.notes)}</p>` : '<p class="wf-muted">No notes.</p>'}
             <div class="wf-form-row">
                 <button class="wf-btn wf-btn--small" data-wf-action="cast-enter" data-id="${esc(entity.id)}">${(state.present || []).includes(entity.id) ? 'Leave scene' : 'Enter scene'}</button>
@@ -273,6 +315,13 @@ function journalPanel(state, view) {
         ${entry.error ? `<p class="wf-error">${esc(entry.error)}</p>` : ''}
         ${(entry.ops || []).length ? `<div class="wf-pills">${entry.ops.map(op => chipHtml({ kind: 'journal', label: op.label || op.op })).join('')}</div>` : ''}
     </article>`).join('') : empty('The journal is empty.', 'Each director pass leaves a receipt here.');
+    const deathHtml = state.death ? section('The thread ends', `<article class="wf-death-card">
+        <div class="wf-death-head"><span>GAME OVER</span><b>${esc(state.death.label || 'Life')} exhausted</b></div>
+        <p class="wf-muted">${esc(state.death.cause || 'The last blow landed.')}</p>
+        ${state.death.scene ? `<p class="wf-prose">${esc(state.death.scene)}</p>` : '<p class="wf-muted wf-small">The ending is still being written, or the scene call failed. Restore an earlier turn to return before it.</p>'}
+        ${state.death.sceneError ? `<p class="wf-error">${esc(state.death.sceneError)}</p>` : ''}
+        <p class="wf-muted wf-small">Restore an earlier turn below to step back before the end.</p>
+    </article>`) : '';
     const timelineRows = snapshots.slice().reverse();
     const visibleTimeline = view.timelineAll ? timelineRows : timelineRows.slice(0, 12);
     const timeline = snapshots.length ? `<div class="wf-timeline">${visibleTimeline.map(entry => `<div class="wf-timeline-row ${editing?.index === entry.index ? 'is-active' : ''}">
@@ -281,6 +330,7 @@ function journalPanel(state, view) {
     </div>`).join('')}</div>${snapshots.length > 12 ? `<div class="wf-form-row"><button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="toggle-timeline">${view.timelineAll ? 'Show latest 12' : `Show all ${esc(snapshots.length)} turns`}</button></div>` : ''}` : '<p class="wf-muted wf-small">No turn snapshots yet. The first completed turn creates one.</p>';
     return `
         ${adoptionHtml}
+        ${deathHtml}
         <div class="wf-form-row wf-form-row--split">
             <button class="wf-btn wf-btn--small" data-wf-action="adopt">Adopt this chat</button>
             <button class="wf-btn wf-btn--small" data-wf-action="export">Export JSON</button>
@@ -293,14 +343,17 @@ function journalPanel(state, view) {
 }
 
 function trackerDefinitionForm(state, def = null) {
-    const value = def || { key: '', label: '', scope: 'hero', start: 100, max: 100, cap: 0, visible: true, header: true, locked: false, unlimited: false };
+    const value = def || { key: '', label: '', scope: 'hero', role: '', start: 100, max: 100, startFormula: '', maxFormula: '', cap: 0, visible: true, header: true, locked: false, unlimited: false };
     return `<form class="wf-form wf-form--grid" data-wf-form="tracker-def">
         <input type="hidden" name="key" value="${esc(value.key)}">
         <label>Key<input name="newKey" value="${esc(value.key)}" placeholder="resolve" ${def ? 'readonly' : 'required'}></label>
         <label>Label<input name="label" value="${esc(value.label)}" placeholder="Resolve"></label>
         <label>Scope<select name="scope"><option value="hero" ${value.scope === 'hero' ? 'selected' : ''}>hero</option><option value="npc" ${value.scope === 'npc' ? 'selected' : ''}>npc</option><option value="both" ${value.scope === 'both' ? 'selected' : ''}>both</option></select></label>
+        <label>Role<select name="role"><option value="" ${!value.role ? 'selected' : ''}>none</option><option value="life" ${value.role === 'life' ? 'selected' : ''}>life (death at 0)</option></select></label>
         <label>Start / seed<input type="number" name="start" value="${esc(value.start)}" min="0"></label>
+        <label>Start formula<input name="startFormula" value="${esc(value.startFormula || '')}" placeholder="max"></label>
         <label>Max<input type="number" name="max" value="${esc(value.max)}" min="0"></label>
+        <label>Max formula<input name="maxFormula" value="${esc(value.maxFormula || '')}" placeholder="80 + level * 20"></label>
         <label>Cap / turn<input type="number" name="cap" value="${esc(value.cap || 0)}" min="0" title="0 means no cap"></label>
         <label class="wf-check"><input type="checkbox" name="visible" ${value.visible !== false ? 'checked' : ''}> Visible in sheet</label>
         <label class="wf-check"><input type="checkbox" name="header" ${value.header !== false ? 'checked' : ''}> Show in header</label>
@@ -319,8 +372,8 @@ function settingsPanel(state, view) {
     const profileOptions = profiles.map(p => `<option value="${esc(p.id)}" ${selected?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('');
     const active = state.active;
     const defs = trackerDefinitions(state);
-    const definitionCards = defs.map(def => `<details class="wf-tracker-def-card"><summary><b>${esc(def.label)}</b><small>${esc(def.scope)} · ${def.unlimited ? 'unlimited' : `max ${esc(def.max)}`}${def.locked ? ' · locked' : ''}</small></summary>${trackerDefinitionForm(state, def)}</details>`).join('');
-    const trackerSection = `<p class="wf-muted wf-small">Definitions govern every sheet in their scope. Start seeds new sheets; editing a definition keeps current values, while a lower Max clamps them.</p>${definitionCards}<details class="wf-details"><summary>${icon('plus')} Add a world tracker</summary>${trackerDefinitionForm(state)}</details>`;
+    const definitionCards = defs.map(def => `<details class="wf-tracker-def-card"><summary><b>${esc(def.label)}</b><small>${esc(def.scope)}${def.role ? ` · ${esc(def.role)}` : ''} · ${def.unlimited ? 'unlimited' : def.maxFormula ? `formula ${esc(def.maxFormula)}` : `max ${esc(def.max)}`}${def.locked ? ' · locked' : ''}</small></summary>${trackerDefinitionForm(state, def)}</details>`).join('');
+    const trackerSection = `<p class="wf-muted wf-small">Definitions govern every sheet in their scope. Start seeds new sheets; editing a definition keeps current values, while a lower Max clamps them. Formulas use level, xp, xpMax, day, seq, stats, and tracker keys such as hp or hp_max.</p>${definitionCards}<details class="wf-details"><summary>${icon('plus')} Add a world tracker</summary>${trackerDefinitionForm(state)}</details>`;
     return `
         ${section('Campaign', `
             <div class="wf-kv"><span>Chat</span><b>${esc(state.title || 'untitled')}</b></div>
@@ -341,6 +394,16 @@ function settingsPanel(state, view) {
                 <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save settings</button></div>
             </form>
             <p class="wf-muted wf-small">Only free profiles are listed. The director defaults to OpenRouter Nemotron free; GLM Flash is never used.</p>
+        `)}
+        ${section('Referee', `
+            <form class="wf-form wf-form--grid" data-wf-form="referee">
+                <label class="wf-check wf-form-wide"><input type="checkbox" name="checks" ${settings.checks !== false ? 'checked' : ''}> Let the player call checks</label>
+                <label>Die<select name="checkDie"><option value="20" ${(settings.checkDie ?? 20) === 20 ? 'selected' : ''}>d20</option><option value="100" ${settings.checkDie === 100 ? 'selected' : ''}>d100</option></select></label>
+                <label>Modifier<select name="checkMod"><option value="dnd" ${(settings.checkMod || 'dnd') === 'dnd' ? 'selected' : ''}>d20 modifier</option><option value="raw" ${settings.checkMod === 'raw' ? 'selected' : ''}>raw stat</option></select></label>
+                <label>Default DC<input type="number" name="checkDc" value="${esc(settings.checkDc ?? 12)}" min="0"></label>
+                <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save referee</button></div>
+            </form>
+            <p class="wf-muted wf-small">Checks are rolled locally before generation, not by the model. A spent tracker is optional. The result enters the reply as fiction; the prose never names the die or the number.</p>
         `)}
         ${section('Trackers', trackerSection)}
         ${section('Adoption', `
@@ -381,14 +444,14 @@ export function panelHtml(tab, state, view = {}) {
     if (tab === 'start') return startPanel(state, view);
     if (!state?.active && tab !== 'settings') return startPanel(state, view);
     switch (tab) {
-        case 'hero': return heroPanel(state);
+        case 'hero': return heroPanel(state, view);
         case 'map': return mapPanel(state);
         case 'threads': return threadsPanel(state);
         case 'memory': return memoryPanel(state, view);
         case 'cast': return castPanel(state, view);
         case 'journal': return journalPanel(state, view);
         case 'settings': return state.active ? settingsPanel(state, view) : startPanel(state, view);
-        default: return heroPanel(state);
+        default: return heroPanel(state, view);
     }
 }
 

@@ -84,7 +84,7 @@ test('stateDigest exposes live facts, not archived or resolved records', () => {
     assert.equal(digest.world.name, 'ReVardanis');
     assert.equal(digest.world.ritualRequired, true);
     assert.equal(digest.hero.name, 'Ashrith');
-    assert.deepEqual(digest.hero.abilities, ['Ash Step']);
+    assert.deepEqual(digest.hero.abilities.map(ability => ability.name), ['Ash Step']);
     assert.equal(digest.threads.length, 1);
     assert.equal(digest.threads[0].title, 'Find the key to the shrine');
     assert.equal(digest.memory.length, 1);

@@ -1,6 +1,9 @@
 import { SCHEMA_VERSION, TEMPLATES, TIERS } from './constants.js';
 import { asArray, clamp, dedupeStrings, nowIso, safeStr, uid } from './util.js';
-import { defaultTrackerDefinitions, ensureTrackerDefinitionsForResources, normalizeTrackers, seedEntityTrackers, trackerDef } from './trackers.js';
+import { defaultTrackerDefinitions, ensureTrackerDefinitionsForResources, normalizeTrackers, seedEntityTrackers, syncTrackerFormulas, trackerDef } from './trackers.js';
+import { normalizeAbilities, normalizeAction, normalizeBoost } from './abilities.js';
+import { normalizeCheck } from './checks.js';
+import { deathFromState, normalizeDeath } from './death.js';
 
 export function createEntity({ kind = 'npc', designation = '', name = '', tier = 'Common', avatar = '', notes = '' } = {}) {
     return {
@@ -51,6 +54,11 @@ export function defaultState() {
         timelineDirty: false,
         director: { lastError: '', lastAt: null, lastSummary: '', mode: 'idle' },
         adoption: null,
+        pendingCheck: null,
+        lastCheck: null,
+        pendingAction: null,
+        pendingBoost: null,
+        death: null,
     };
 }
 
@@ -166,6 +174,15 @@ export function normalizeState(raw) {
     state.timelineDirty = raw.timelineDirty === true;
     state.director = { ...base.director, ...(raw.director || {}) };
     state.adoption = raw.adoption && typeof raw.adoption === 'object' ? raw.adoption : null;
+    state.pendingCheck = normalizeCheck(raw.pendingCheck);
+    state.lastCheck = normalizeCheck(raw.lastCheck);
+    state.pendingAction = normalizeAction(raw.pendingAction);
+    state.pendingBoost = normalizeBoost(raw.pendingBoost);
+    state.death = normalizeDeath(raw.death);
+    // Derived ceilings are recomputed after every load, level, or tracker edit.
+    // A formula can never leave a stale max behind in a snapshot.
+    syncTrackerFormulas(state);
+    if (!state.death && state.active) state.death = deathFromState(state);
     return state;
 }
 
@@ -208,11 +225,7 @@ function normalizeEntity(raw, fallback) {
     entity.trackerOptOut = dedupeStrings(entity.trackerOptOut).slice(0, 40);
     entity.stats = { ...(entity.stats || {}) };
     for (const key of Object.keys(entity.stats)) entity.stats[key] = Math.round(Number(entity.stats[key]) || 0);
-    entity.abilities = asArray(entity.abilities).slice(0, 60).map(ab => ({
-        id: safeStr(ab.id || uid('ab'), 60),
-        name: safeStr(ab.name || 'Ability', 120),
-        text: safeStr(ab.text || '', 600),
-    }));
+    entity.abilities = normalizeAbilities(entity.abilities);
     entity.conditions = dedupeStrings(entity.conditions).slice(0, 30);
     entity.form = safeStr(entity.form, 120);
     entity.notes = safeStr(entity.notes, 2000);

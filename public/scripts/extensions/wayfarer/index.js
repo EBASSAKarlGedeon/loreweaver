@@ -6,14 +6,18 @@ import { DEFAULT_SETTINGS, PROMPT_KEY } from './src/constants.js';
 import { createCampaign, createEntity, normalizeState } from './src/schema.js';
 import { applyOps } from './src/ops.js';
 import { buildInjection } from './src/snapshot.js';
-import { runDirector, summarizeOps } from './src/director.js';
+import { extractContent, runDirector, summarizeOps } from './src/director.js';
 import { runAdoption } from './src/adopt.js';
 import { findEntity, grantName, mergeEntities } from './src/entities.js';
-import { addEntityTracker, removeTrackerDefinition, saveTrackerDefinition, seedEntityTrackers, trackerAppliesTo, trackerDef } from './src/trackers.js';
+import { addEntityTracker, removeTrackerDefinition, saveTrackerDefinition, seedEntityTrackers, syncTrackerFormulas, trackerAppliesTo, trackerDef } from './src/trackers.js';
+import { normalizeAbility, preparePlayerAction } from './src/abilities.js';
+import { validateFormula } from './src/formula.js';
+import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } from './src/checks.js';
+import { buildDeathMessages, deathFromState } from './src/death.js';
 import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
-import { echoHtml } from './src/ui/components.js';
+import { echoHtml, endingHtml } from './src/ui/components.js';
 import { debounce, safeStr, safeInt, clamp, uid, resolveAssistantIndex } from './src/util.js';
 
 const LOG = '[wayfarer]';
@@ -30,12 +34,14 @@ let view = {
     castQuery: '',
     snapshotIndex: -1,
     adoption: null,
+    endingDismissed: false,
     characterName: '',
     userName: '',
 };
 let booted = false;
-let dom = { hud: null, dock: null, scrim: null, toast: null };
+let dom = { hud: null, dock: null, scrim: null, ending: null, toast: null };
 let toastTimer = null;
+let composerLock = null;
 
 function ctx() {
     return SillyTavern.getContext();
@@ -84,6 +90,9 @@ function loadSettings() {
     settings.budget = clamp(settings.budget, 200, 700);
     settings.maxOps = clamp(settings.maxOps, 4, 14);
     settings.maxMemoryPerTurn = clamp(settings.maxMemoryPerTurn, 1, 5);
+    settings.checkDie = Number(settings.checkDie) === 100 ? 100 : 20;
+    settings.checkMod = settings.checkMod === 'raw' ? 'raw' : 'dnd';
+    settings.checkDc = clamp(settings.checkDc, 0, 100);
     if (!resolveProfileId()) {
         view.error = 'No free connection profile is available. Add one in Connection Manager.';
     }
@@ -145,6 +154,12 @@ function ensureDom() {
         dom.scrim.dataset.wfAction = 'close';
         if (dom.scrim.parentElement !== sheld) sheld.appendChild(dom.scrim);
     }
+    if (!dom.ending || !dom.ending.isConnected) {
+        dom.ending = document.getElementById('wayfarer-ending') || document.createElement('div');
+        dom.ending.id = 'wayfarer-ending';
+        dom.ending.className = 'wf-ending';
+        if (dom.ending.parentElement !== sheld) sheld.appendChild(dom.ending);
+    }
     if (!dom.toast || !dom.toast.isConnected) {
         dom.toast = document.getElementById('wayfarer-toast') || document.createElement('div');
         dom.toast.id = 'wayfarer-toast';
@@ -165,10 +180,53 @@ function renderDock() {
     dom.dock.innerHTML = dockHtml(state, { ...view, settings, profiles: profiles(), snapshots });
 }
 
+function applyComposerLock() {
+    const locked = !!state.active && !!state.death;
+    const textarea = document.getElementById('send_textarea');
+    const send = document.getElementById('send_but');
+    const form = document.getElementById('send_form');
+    if (locked) {
+        if (!composerLock) {
+            composerLock = {
+                textarea,
+                placeholder: textarea?.placeholder || '',
+                sendDisabled: send?.disabled,
+            };
+        }
+        if (textarea) {
+            textarea.disabled = true;
+            textarea.placeholder = 'The thread has ended. Restore an earlier turn in the journal to continue.';
+        }
+        if (send) send.disabled = true;
+        form?.classList.add('wf-composer-locked');
+        document.body.classList.add('wf-has-ended');
+    } else {
+        if (composerLock) {
+            if (composerLock.textarea && composerLock.textarea.isConnected) {
+                composerLock.textarea.disabled = false;
+                composerLock.textarea.placeholder = composerLock.placeholder;
+            }
+            if (send && composerLock.sendDisabled === false) send.disabled = false;
+            composerLock = null;
+        }
+        form?.classList.remove('wf-composer-locked');
+        document.body.classList.remove('wf-has-ended');
+    }
+}
+
+function renderEnding() {
+    if (!dom.ending) return;
+    const open = !!state.death && !view.endingDismissed;
+    dom.ending.classList.toggle('is-open', open);
+    dom.ending.innerHTML = open ? endingHtml(state) : '';
+}
+
 function render() {
     if (!ensureDom()) return;
     renderHeader();
     renderDock();
+    renderEnding();
+    applyComposerLock();
     const open = !!view.dockOpen;
     dom.dock.classList.toggle('is-open', open);
     dom.scrim.classList.toggle('is-open', open);
@@ -235,6 +293,56 @@ function addEcho(index) {
     block.insertAdjacentHTML('beforeend', html);
 }
 
+function onMessageSent(index) {
+    if (!state.active || state.death) return;
+    const message = (ctx().chat || [])[index];
+    if (!message || !message.is_user) return;
+    const text = message.mes ?? message.content ?? '';
+    const action = preparePlayerAction(state, text, index);
+    if (action) {
+        if (action.errors.length) toast(action.errors[0], 'warn');
+        else if (action.chips.length) toast(`${action.names.join(' · ')} invoked.`);
+    }
+    if (state.pendingCheck && action?.bonuses?.length) {
+        state.pendingCheck = applyBonusesToCheck(state.pendingCheck, action.bonuses);
+        state.lastCheck = state.pendingCheck;
+    }
+    if (action || state.pendingCheck) {
+        saveState();
+        render();
+    }
+}
+
+function consumePendingTurn(index, { attach = false } = {}) {
+    const action = state.pendingAction;
+    const check = state.pendingCheck;
+    state.pendingAction = null;
+    state.pendingBoost = null;
+    state.pendingCheck = null;
+    if (action || check) {
+        if (attach && index >= 0) {
+            const message = (ctx().chat || [])[index];
+            if (message) {
+                const extra = messageExtra(message);
+                extra.wayfarer = {
+                    ...(extra.wayfarer || {}),
+                    at: new Date().toISOString(),
+                    chips: [
+                        ...(check ? [checkChip(check)] : []),
+                        ...(action?.chips || []),
+                    ],
+                    awards: [],
+                };
+                saveChatSoon();
+                addEcho(index);
+            }
+        }
+        saveState();
+        render();
+    }
+    return { action, check };
+}
+
 function removeAllEchoes() {
     document.querySelectorAll('.wf-echo').forEach(node => node.remove());
 }
@@ -291,6 +399,8 @@ function restoreToTurn(index) {
     trimSnapshotsAfter(chat, entry.index);
     removeEchoesAfter(entry.index);
     view.snapshotIndex = -1;
+    view.endingDismissed = false;
+    view.error = '';
     saveState({ immediate: true });
     saveChatSoon();
     render();
@@ -361,8 +471,47 @@ function scheduleTurn(index, expectedState = state) {
     scheduledTurn(index, expectedState);
 }
 
+function ensureDeath(index = lastAssistantIndex()) {
+    if (state.death) return state.death;
+    const death = deathFromState(state, state.hero, { messageIndex: index });
+    if (death) state.death = death;
+    return state.death;
+}
+
+async function writeDeathScene(index) {
+    const death = state.death;
+    if (!death || death.scene) return;
+    const runState = state;
+    const profileId = resolveProfileId();
+    if (!profileId) {
+        death.sceneError = 'No free director profile is available for the ending.';
+        saveState({ immediate: true });
+        render();
+        return;
+    }
+    try {
+        const response = await transport(profileId, buildDeathMessages(state, ctx().chat || [], index), 900);
+        if (state !== runState || state.death !== death) return;
+        const prose = safeStr(extractContent(response), 2400).trim();
+        if (!prose) throw new Error('Empty ending');
+        death.scene = prose;
+        death.sceneError = '';
+        death.sceneAt = new Date().toISOString();
+        const message = (ctx().chat || [])[index];
+        if (message) attachSnapshot(message, state, index);
+        saveState({ immediate: true });
+        await Promise.resolve(ctx().saveChat?.()).catch(() => {});
+        render();
+    } catch (error) {
+        if (state !== runState || state.death !== death) return;
+        death.sceneError = safeStr(error?.message || error, 300);
+        saveState({ immediate: true });
+        render();
+    }
+}
+
 async function runTurn(index, expectedState = state) {
-    if (expectedState !== state || !state.active || view.busy) return;
+    if (expectedState !== state || !state.active || state.death || view.busy) return;
     const runState = state;
     const c = ctx();
     const chat = c.chat || [];
@@ -380,6 +529,7 @@ async function runTurn(index, expectedState = state) {
         render();
         return;
     }
+    const pending = consumePendingTurn(index);
 
     view.busy = true;
     view.error = '';
@@ -419,7 +569,14 @@ async function runTurn(index, expectedState = state) {
         state.director.lastSummary = result.parsed.summary || '';
         state.director.lastError = opResult.errors.join('; ');
         state.director.mode = result.strictUsed ? 'strict' : 'turn';
-        const chips = opResult.chips.slice(0, 8);
+        const ending = deathFromState(state, state.hero, { messageIndex: index });
+        if (ending) state.death = ending;
+        const chips = [
+            ...(pending.check ? [checkChip(pending.check)] : []),
+            ...(pending.action?.chips || []),
+            ...opResult.chips.slice(0, 8),
+        ];
+        if (ending) chips.push({ kind: 'death', label: `${ending.label} exhausted` });
         if (result.strictUsed) chips.push({ kind: 'system', label: 'Strict repair used' });
         if (opResult.errors.length) chips.push({ kind: 'error', label: `${opResult.errors.length} op${opResult.errors.length === 1 ? '' : 's'} skipped` });
         messageExtra(message).wayfarer = {
@@ -427,6 +584,7 @@ async function runTurn(index, expectedState = state) {
             at: new Date().toISOString(),
             summary: result.parsed.summary || '',
             chips,
+            awards: opResult.awards,
         };
         state.journal.push({
             seq,
@@ -443,9 +601,15 @@ async function runTurn(index, expectedState = state) {
         await Promise.resolve(c.saveChat?.()).catch(() => {});
         addEcho(index);
         render();
+        if (ending) await writeDeathScene(index);
         toast(`Turn ${seq} recorded…`, opResult.errors.length ? 'warn' : '');
     } catch (error) {
         if (state !== runState || !state.active) return;
+        // The director never saw the table change. Put the player's check and
+        // invoked action back so a retry keeps the same intent (and the same
+        // cost, which was already paid when the message was sent).
+        if (pending.check) state.pendingCheck = pending.check;
+        if (pending.action) state.pendingAction = pending.action;
         const messageText = safeStr(error?.message || error, 500);
         state.director.lastError = messageText;
         state.director.lastAt = new Date().toISOString();
@@ -712,9 +876,12 @@ function handleForm(form) {
                 stats[key] = safeInt(data[`stat_${key}`], 0);
             }
             hero.stats = stats;
+            syncTrackerFormulas(state);
+            const died = ensureDeath();
             saveState();
             render();
-            toast('Hero sheet saved.');
+            if (died) writeDeathScene(died.messageIndex >= 0 ? died.messageIndex : lastAssistantIndex());
+            toast(died ? 'The last life tracker is empty. The thread ends.' : 'Hero sheet saved.', died ? 'danger' : '');
             break;
         }
         case 'cast-sheet': {
@@ -750,9 +917,58 @@ function handleForm(form) {
                 stats[key] = safeInt(data[`stat_${key}`], 0);
             }
             entity.stats = stats;
+            syncTrackerFormulas(state);
             saveState();
             render();
             toast('Character saved.');
+            break;
+        }
+        case 'ability': {
+            const owner = safeStr(data.owner || 'hero', 80);
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            if (!entity) {
+                toast('That sheet is gone.', 'danger');
+                break;
+            }
+            const name = safeStr(data.name, 120).trim();
+            if (!name) {
+                toast('An ability needs a name.', 'danger');
+                break;
+            }
+            const id = safeStr(data.ability_id, 60);
+            const duplicate = (entity.abilities || []).find(ability => ability.id !== id && ability.name.toLowerCase() === name.toLowerCase());
+            if (duplicate) {
+                toast(`${name} is already on this sheet.`, 'danger');
+                break;
+            }
+            const costKey = safeStr(data.costKey, 40);
+            const costAmount = Math.max(0, safeInt(data.costAmount, 0));
+            if (costKey && !entity.resources?.[costKey]) {
+                toast('That cost tracker is not on this sheet.', 'danger');
+                break;
+            }
+            if (costKey && costAmount < 1) {
+                toast('An active ability with a cost needs a positive amount.', 'danger');
+                break;
+            }
+            const kind = safeStr(data.kind, 20) === 'active' ? 'active' : 'passive';
+            const ability = normalizeAbility({
+                id: id || uid('ab'),
+                name,
+                text: safeStr(data.text, 600),
+                kind,
+                stat: safeStr(data.stat, 40),
+                bonus: safeInt(data.bonus, 0),
+                costKey: kind === 'active' ? costKey : '',
+                costAmount: kind === 'active' ? costAmount : 0,
+            }, (entity.abilities || []).length);
+            const index = (entity.abilities || []).findIndex(item => item.id === id);
+            entity.abilities = entity.abilities || [];
+            if (index >= 0) entity.abilities[index] = ability;
+            else entity.abilities.push(ability);
+            saveState();
+            render();
+            toast(`${name} saved.`);
             break;
         }
         case 'tracker-add': {
@@ -787,6 +1003,7 @@ function handleForm(form) {
             const key = safeStr(data.key, 40).toLowerCase();
             if (!entity || !key) break;
             entity.stats[key] = safeInt(data.value, 10);
+            syncTrackerFormulas(state);
             saveState();
             render();
             toast('Stat added.');
@@ -805,12 +1022,24 @@ function handleForm(form) {
                     .filter(entity => entity?.resources?.[previous.key] && !trackerAppliesTo({ ...previous, scope }, entity));
                 if (lost.length && !window.confirm(`Changing scope removes ${previous.label} from ${lost.length} sheet${lost.length === 1 ? '' : 's'}. Continue?`)) break;
             }
+            const startFormula = safeStr(data.startFormula, 160).trim();
+            const maxFormula = safeStr(data.maxFormula, 160).trim();
+            for (const [field, source] of [['Start formula', startFormula], ['Max formula', maxFormula]]) {
+                const check = validateFormula(source);
+                if (!check.ok) {
+                    toast(`${field}: ${check.error}`, 'danger');
+                    return;
+                }
+            }
             saveTrackerDefinition(state, {
                 key,
                 label: safeStr(data.label || key, 24),
                 scope,
+                role: safeStr(data.role, 20),
                 start: safeInt(data.start, 100),
                 max: safeInt(data.max, 100),
+                startFormula,
+                maxFormula,
                 cap: safeInt(data.cap, 0),
                 visible: data.visible === 'on',
                 header: data.header === 'on',
@@ -954,6 +1183,45 @@ function handleForm(form) {
             view.castQuery = safeStr(data.query, 80);
             render();
             break;
+        case 'check': {
+            if (!state.active) break;
+            if (state.death) {
+                toast('The thread has ended. Restore an earlier turn to continue.', 'danger');
+                break;
+            }
+            if (settings.checks === false) {
+                toast('Checks are disabled in Settings.', 'danger');
+                break;
+            }
+            const result = rollCheck(state, state.hero, {
+                stat: safeStr(data.stat, 40),
+                dc: safeInt(data.dc, settings.checkDc ?? 12),
+                die: safeInt(data.die, settings.checkDie ?? 20),
+                mode: safeStr(data.mode, 10),
+                spendKey: safeStr(data.spendKey, 40),
+                spendAmount: safeInt(data.spendAmount, 0),
+            });
+            if (!result.ok) {
+                toast(result.error, 'danger');
+                break;
+            }
+            state.pendingCheck = result.check;
+            state.lastCheck = result.check;
+            saveState();
+            render();
+            toast(`${checkLabel(result.check)} — ${checkOutcome(result.check)}`, result.check.success ? '' : 'warn');
+            break;
+        }
+        case 'referee': {
+            settings.checks = data.checks === 'on';
+            settings.checkDie = safeInt(data.checkDie, 20) === 100 ? 100 : 20;
+            settings.checkMod = data.checkMod === 'raw' ? 'raw' : 'dnd';
+            settings.checkDc = clamp(data.checkDc, 0, 100);
+            saveSettings();
+            render();
+            toast('Referee settings saved.');
+            break;
+        }
         case 'settings': {
             settings.directorProfileId = safeStr(data.directorProfileId, 80) || settings.directorProfileId;
             settings.autoDirector = data.autoDirector === 'on';
@@ -994,6 +1262,16 @@ function handleAction(action, target) {
         case 'toggle-dock':
             view.dockOpen = !view.dockOpen;
             render();
+            break;
+        case 'dismiss-ending':
+            view.endingDismissed = true;
+            render();
+            break;
+        case 'cancel-check':
+            state.pendingCheck = null;
+            saveState();
+            render();
+            toast('Pending check cancelled.');
             break;
         case 'close':
             view.dockOpen = false;
@@ -1037,6 +1315,7 @@ function handleAction(action, target) {
             state.hero.level = Math.max(1, state.hero.level || 1) + 1;
             state.hero.xp = 0;
             state.hero.xpMax = Math.max(state.hero.level * 100, Math.round((state.hero.xpMax || 300) * 1.25));
+            syncTrackerFormulas(state);
             saveState();
             render();
             toast(`Level ${state.hero.level}.`);
@@ -1056,12 +1335,25 @@ function handleAction(action, target) {
             toast('Tracker removed from this sheet.');
             break;
         }
+        case 'remove-ability': {
+            const owner = target.dataset.owner || 'hero';
+            const entity = owner === 'hero' ? state.hero : state.cast[owner];
+            const ability = entity?.abilities?.find(item => item.id === target.dataset.id);
+            if (!entity || !ability) break;
+            if (!window.confirm(`Remove ${ability.name} from this sheet?`)) break;
+            entity.abilities = entity.abilities.filter(item => item.id !== ability.id);
+            saveState();
+            render();
+            toast(`${ability.name} removed.`);
+            break;
+        }
         case 'remove-stat':
         case 'remove-npc-stat': {
             const owner = target.dataset.id || (action === 'remove-stat' ? 'hero' : '');
             const entity = owner === 'hero' ? state.hero : state.cast[owner];
             if (!entity) break;
             delete entity.stats[target.dataset.key];
+            syncTrackerFormulas(state);
             saveState();
             render();
             toast('Stat removed.');
@@ -1210,10 +1502,15 @@ function onChatChanged() {
     view.castQuery = '';
     view.memoryFilter = 'all';
     view.snapshotIndex = -1;
+    view.endingDismissed = false;
     view.characterName = ctx().characters?.[ctx().characterId]?.name || ctx().name2 || '';
     view.userName = ctx().name1 || '';
     render();
     addAllEchoes();
+    if (state.active && state.death && !state.death.scene && !state.death.sceneError) {
+        const index = state.death.messageIndex >= 0 ? state.death.messageIndex : lastAssistantIndex();
+        writeDeathScene(index);
+    }
 }
 
 function bindEvents() {
@@ -1229,11 +1526,17 @@ function bindEvents() {
     c.eventSource.on(c.eventTypes.CHAT_CHANGED, onChatChanged);
     c.eventSource.on(c.eventTypes.CHAT_LOADED, onChatChanged);
     c.eventSource.on(c.eventTypes.MORE_MESSAGES_LOADED, () => addAllEchoes());
+    c.eventSource.on(c.eventTypes.MESSAGE_SENT, (index) => {
+        if (Number.isFinite(Number(index))) onMessageSent(Number(index));
+    });
     c.eventSource.on(c.eventTypes.GENERATION_ENDED, (index) => {
         // SillyTavern emits chat.length here, which is one past the new
         // assistant message. Resolve to the actual completed message.
         const resolved = resolveAssistantIndex(ctx().chat, index);
-        if (resolved >= 0) scheduleTurn(resolved);
+        if (resolved >= 0) {
+            if (settings.autoDirector) scheduleTurn(resolved);
+            else consumePendingTurn(resolved, { attach: true });
+        }
     });
     c.eventSource.on(c.eventTypes.CHARACTER_MESSAGE_RENDERED, (index) => {
         if (Number.isFinite(Number(index))) setTimeout(() => addEcho(Number(index)), 0);

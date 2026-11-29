@@ -19,7 +19,8 @@ Allowed ops (use only these):
 - {"op":"hero.level","delta":1,"evidence":""}
 - {"op":"hero.xp","delta":25,"evidence":""} or {"op":"hero.xp","set":250,"xpMax":300,"evidence":""}
 - {"op":"hero.stat","key":"might","delta":1,"evidence":""}
-- {"op":"hero.ability","name":"","text":"","evidence":""}
+- {"op":"hero.ability","name":"","text":"","kind":"passive|active","stat":"","bonus":0,"costKey":"","costAmount":0,"evidence":""}
+- {"op":"cast.ability","id":"","name":"","text":"","kind":"passive|active","stat":"","bonus":0,"costKey":"","costAmount":0,"evidence":""}
 - {"op":"hero.condition","name":"","remove":false,"evidence":""}
 - {"op":"name.grant","entity":"<id, name, alias, or designation>","name":"","aliases":[],"titles":[],"ritual":false,"being":"person|monster","evidence":""}
 - {"op":"cast.meet","designation":"","name":"","kind":"npc|creature|faction","tier":"","notes":"","evidence":""}
@@ -41,6 +42,8 @@ Hard rules:
 - If a name already belongs to someone else, do not silently reuse it.
 - Do not create a cast member who was only mentioned; they must appear or act.
 - Use only tracker keys present in CURRENT STATE. Change an NPC with cast.resource/cast.stat; never invent a new tracker.
+- Tracker ceilings and formulas are owned by the table. Never emit maxFormula or startFormula.
+- An ability is passive (always part of the sheet) or active (invoked by the player, optionally costing a tracker). Award one only when the fiction grants it; never award the same ability twice.
 - Prefer fewer, stronger ops. Maximum ${OP_LIMIT} ops.
 - Keep every string under 400 characters. Keep the summary under 400 characters.
 - The summary is continuity data, not prose. Do not put HP/MP, stamina, levels, exp, coins, tracker names, or any other game terms in it. Describe the fictional change.

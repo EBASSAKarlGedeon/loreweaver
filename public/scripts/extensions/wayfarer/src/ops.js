@@ -1,7 +1,8 @@
 import { OP_LIMIT, TIERS } from './constants.js';
 import { displayName, findEntity, grantName, ensureEntity } from './entities.js';
 import { clamp, dedupeStrings, safeInt, safeStr, uid } from './util.js';
-import { trackerAppliesTo, trackerCap, trackerDef, trackerDefinitions, trackerLocked } from './trackers.js';
+import { resolveTrackerMax, syncTrackerFormulas, trackerAppliesTo, trackerCap, trackerDef, trackerDefinitions, trackerLocked } from './trackers.js';
+import { normalizeAbility } from './abilities.js';
 
 const STRING_FIELDS = {
     'scene.set': ['location', 'region', 'time', 'weather', 'situation'],
@@ -43,6 +44,7 @@ function applyResource(state, entity, op, ctx, { owner = false } = {}) {
     if (def?.label) resource.label = def.label;
     if (def?.unlimited) resource.unlimited = true;
     else if (def) delete resource.unlimited;
+    if (def?.maxFormula) resource.max = resolveTrackerMax(state, entity, def, resource).value;
     // A world definition owns the ceiling. Only a manual or unknown tracker
     // may be resized here; the director cannot widen its own clamp.
     if (op.max !== undefined && (ctx.manual || !def)) {
@@ -74,7 +76,7 @@ function applyStat(state, entity, op, ctx, { owner = false } = {}) {
 }
 
 export function applyOps(state, ops, ctx = {}) {
-    const results = { applied: [], chips: [], errors: [], proposals: [], warnings: [] };
+    const results = { applied: [], chips: [], errors: [], proposals: [], warnings: [], awards: [] };
     const list = Array.isArray(ops) ? ops.slice(0, OP_LIMIT) : [];
     const seen = new Set();
     let memoryAdded = 0;
@@ -94,6 +96,7 @@ export function applyOps(state, ops, ctx = {}) {
             if (result?.ok) {
                 results.applied.push(result);
                 if (result.chip) results.chips.push(result.chip);
+                if (result.award) results.awards.push(result.award);
                 if (op.op === 'memory.add') memoryAdded++;
             } else if (result?.proposal) {
                 results.proposals.push(result.proposal);
@@ -107,6 +110,7 @@ export function applyOps(state, ops, ctx = {}) {
             results.errors.push(`${op.op}: ${error.message}`);
         }
     }
+    syncTrackerFormulas(state);
     return results;
 }
 
@@ -178,8 +182,30 @@ export function applyOp(state, op, ctx = {}) {
             if (state.hero.abilities.some(ab => ab.name.toLowerCase() === name.toLowerCase())) {
                 return { ok: false, warning: `Ability already known: ${name}` };
             }
-            state.hero.abilities.push({ id: uid('ab'), name, text: safeStr(op.text, 600) });
-            return { ok: true, chip: { kind: 'ability', label: `Ability: ${name}`, detail: evidence } };
+            const ability = normalizeAbility({ ...op, id: uid('ab'), name });
+            state.hero.abilities.push(ability);
+            return {
+                ok: true,
+                award: { entityId: state.hero.id, ability },
+                chip: { kind: 'ability', label: `Awarded: ${name}`, detail: ability.text || evidence },
+            };
+        }
+        case 'cast.ability': {
+            const entity = findEntity(state, op.id || op.entity || op.designation || op.who);
+            if (!entity) return { ok: false, error: 'cast.ability: no entity' };
+            const name = safeStr(op.ability || op.name, 120);
+            if (!name) return { ok: false, error: 'cast.ability: name required' };
+            if ((entity.abilities || []).some(ab => ab.name.toLowerCase() === name.toLowerCase())) {
+                return { ok: false, warning: `Ability already known: ${name}` };
+            }
+            const ability = normalizeAbility({ ...op, name, id: uid('ab') });
+            entity.abilities = entity.abilities || [];
+            entity.abilities.push(ability);
+            return {
+                ok: true,
+                award: { entityId: entity.id, ability },
+                chip: { kind: 'ability', label: `${displayName(entity)} · Awarded: ${name}`, detail: ability.text || evidence },
+            };
         }
         case 'hero.condition': {
             const name = safeStr(op.name, 80);

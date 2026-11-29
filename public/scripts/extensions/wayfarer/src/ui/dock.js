@@ -23,6 +23,7 @@ export function dockHtml(state, view = {}) {
         <div class="wf-dock-brand"><span class="wf-mark">W</span><div><b>Wayfarer</b><small>${active ? esc(state.title || 'campaign') : 'dormant'}</small></div></div>
         <button class="wf-icon-btn" data-wf-action="close" title="Close">${icon('xmark')}</button>
     </div>
+    ${state?.death ? `<button class="wf-dock-death" data-wf-action="tab" data-tab="journal">${icon('skull')} <span><b>The thread ends</b><small>Read the ending · restore a turn to return</small></span></button>` : ''}
     <nav class="wf-tabs" aria-label="Wayfarer panels">${tabs}</nav>
     <div class="wf-dock-body">${panelHtml(tab, state, { ...view, tab })}</div>
     <div class="wf-dock-foot">

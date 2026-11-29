@@ -1,5 +1,6 @@
 import { displayName, findEntity } from './entities.js';
 import { visibleTrackers } from './trackers.js';
+import { checkDirective } from './checks.js';
 import { estimateTokens, safeStr, truncate } from './util.js';
 
 function trackerLine(state, entity) {
@@ -77,6 +78,16 @@ export function buildInjection(state, { budget = 700 } = {}) {
         ] });
     }
 
+    if (state.pendingAction?.names?.length) {
+        sections.push({ id: 'action', priority: 18, lines: [
+            `PLAYER ACTION: ${state.pendingAction.names.join(' · ')}. This action is already part of the turn; do not explain its mechanics.`,
+        ] });
+    }
+
+    if (state.pendingCheck) {
+        sections.push({ id: 'referee', priority: 19, lines: [checkDirective(state.pendingCheck)] });
+    }
+
     const lastJournal = [...(state.journal || [])].reverse().find(j => j.summary);
     if (lastJournal) {
         sections.push({ id: 'continuity', priority: 5, lines: [`CONTINUITY: ${truncate(lastJournal.summary, 300)}`] });
@@ -149,7 +160,7 @@ export function stateDigest(state) {
             name: state.world?.name,
             template: state.world?.template,
             ritualRequired: !!state.world?.ritualRequired,
-            trackers: (state.world?.trackers || []).map(t => ({ key: t.key, label: t.label, scope: t.scope, max: t.max, locked: t.locked, unlimited: t.unlimited })),
+            trackers: (state.world?.trackers || []).map(t => ({ key: t.key, label: t.label, scope: t.scope, role: t.role || '', max: t.max, locked: t.locked, unlimited: t.unlimited })),
         },
         scene: state.scene,
         hero: {
@@ -165,7 +176,7 @@ export function stateDigest(state) {
             resources: hero.resources,
             stats: hero.stats,
             conditions: hero.conditions,
-            abilities: (hero.abilities || []).map(a => a.name),
+            abilities: (hero.abilities || []).map(a => ({ name: a.name, kind: a.kind, stat: a.stat, bonus: a.bonus, costKey: a.costKey, costAmount: a.costAmount })),
         },
         present: state.present,
         cast: Object.values(state.cast || {}).slice(-30).map(e => ({

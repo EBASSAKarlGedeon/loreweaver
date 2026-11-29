@@ -42,6 +42,10 @@ export const DEFAULT_SETTINGS = {
     maxOps: 14,
     maxMemoryPerTurn: 5,
     showEchoes: true,
+    checks: true,
+    checkDie: 20,
+    checkMod: 'dnd',
+    checkDc: 12,
     dockSide: 'right',
     dockOpen: false,
 };
