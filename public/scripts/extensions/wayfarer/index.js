@@ -15,6 +15,7 @@ import { validateFormula } from './src/formula.js';
 import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } from './src/checks.js';
 import { buildDeathMessages, deathFromState } from './src/death.js';
 import { applyChronicle, chapterReady, chroniclerDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
+import { addFact, expireFacts, pinFact, retireFact } from './src/facts.js';
 import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
@@ -99,6 +100,7 @@ function loadSettings() {
     settings.budget = clamp(settings.budget, 200, 700);
     settings.maxOps = clamp(settings.maxOps, 4, 14);
     settings.maxMemoryPerTurn = clamp(settings.maxMemoryPerTurn, 1, 5);
+    settings.maxFactsPerTurn = clamp(settings.maxFactsPerTurn, 0, 5);
     settings.checkDie = Number(settings.checkDie) === 100 ? 100 : 20;
     settings.checkMod = settings.checkMod === 'raw' ? 'raw' : 'dnd';
     settings.checkDc = clamp(settings.checkDc, 0, 100);
@@ -646,10 +648,13 @@ async function runTurn(index, expectedState = state) {
         }
         const opResult = applyOps(state, [...firstOps, ...(result.parsed.ops || [])], {
             seq,
+            messageIndex: index,
             maxMemory: settings.maxMemoryPerTurn,
+            maxFacts: settings.maxFactsPerTurn,
             source: 'director',
         });
         state.seq = seq;
+        expireFacts(state, seq);
         state.lastMessageIndex = index;
         state.timelineDirty = false;
         state.director.lastAt = new Date().toISOString();
@@ -1224,6 +1229,23 @@ function handleForm(form) {
             render();
             break;
         }
+        case 'fact': {
+            const result = addFact(state, {
+                type: safeStr(data.type || 'fact', 40),
+                text: safeStr(data.text, 500),
+                importance: safeInt(data.importance, 3),
+                durability: safeStr(data.durability || 'long', 40),
+                subjects: safeStr(data.subjects, 500).split(',').map(x => x.trim()).filter(Boolean),
+                triggers: safeStr(data.triggers, 500).split(',').map(x => x.trim()).filter(Boolean),
+            }, { seq: state.seq, source: 'manual', manual: true });
+            if (!result.ok) toast(result.error || result.warning || 'Fact not recorded.', 'danger');
+            else {
+                saveState();
+                render();
+                toast('Durable fact recorded.');
+            }
+            break;
+        }
         case 'memory': {
             const text = safeStr(data.text, 800);
             if (!text) break;
@@ -1329,6 +1351,7 @@ function handleForm(form) {
             settings.budget = clamp(data.budget, 200, 700);
             settings.maxOps = clamp(data.maxOps, 4, 14);
             settings.maxMemoryPerTurn = clamp(data.maxMemoryPerTurn, 1, 5);
+            settings.maxFactsPerTurn = clamp(data.maxFactsPerTurn, 0, 5);
             saveSettings();
             view.error = '';
             render();
@@ -1394,6 +1417,23 @@ function handleAction(action, target) {
                 memory.archived = !memory.archived;
                 saveState();
                 render();
+            }
+            break;
+        }
+        case 'pin-fact': {
+            const result = pinFact(state, target.dataset.id);
+            if (result.ok) {
+                saveState();
+                render();
+            }
+            break;
+        }
+        case 'retire-fact': {
+            const result = retireFact(state, target.dataset.id, { seq: state.seq, reason: 'Retired by the player.', manual: true });
+            if (result.ok) {
+                saveState();
+                render();
+                toast('Fact retired. Its history remains in the ledger.');
             }
             break;
         }

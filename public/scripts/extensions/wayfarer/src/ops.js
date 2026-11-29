@@ -3,6 +3,7 @@ import { displayName, findEntity, grantName, ensureEntity } from './entities.js'
 import { clamp, dedupeStrings, safeInt, safeStr, uid } from './util.js';
 import { resolveTrackerMax, syncTrackerFormulas, trackerAppliesTo, trackerCap, trackerDef, trackerDefinitions, trackerLocked } from './trackers.js';
 import { normalizeAbility } from './abilities.js';
+import { addFact, retireFact } from './facts.js';
 
 const STRING_FIELDS = {
     'scene.set': ['location', 'region', 'time', 'weather', 'situation'],
@@ -80,6 +81,7 @@ export function applyOps(state, ops, ctx = {}) {
     const list = Array.isArray(ops) ? ops.slice(0, OP_LIMIT) : [];
     const seen = new Set();
     let memoryAdded = 0;
+    let factsAdded = 0;
 
     for (const raw of list) {
         if (!raw || typeof raw !== 'object') continue;
@@ -91,13 +93,18 @@ export function applyOps(state, ops, ctx = {}) {
             results.warnings.push('Memory cap reached; extra memory op skipped.');
             continue;
         }
+        if (op.op === 'fact.add' && factsAdded >= (ctx.maxFacts || 2)) {
+            results.warnings.push('Fact cap reached; extra fact op skipped.');
+            continue;
+        }
         try {
-            const result = applyOp(state, op, { ...ctx, memoryAdded });
+            const result = applyOp(state, op, { ...ctx, memoryAdded, factsAdded });
             if (result?.ok) {
                 results.applied.push(result);
                 if (result.chip) results.chips.push(result.chip);
                 if (result.award) results.awards.push(result.award);
                 if (op.op === 'memory.add') memoryAdded++;
+                if (op.op === 'fact.add') factsAdded++;
             } else if (result?.proposal) {
                 results.proposals.push(result.proposal);
                 if (result.warning) results.warnings.push(result.warning);
@@ -331,6 +338,25 @@ export function applyOp(state, op, ctx = {}) {
             if (!memory) return { ok: false, error: 'memory.archive: no memory' };
             memory.archived = true;
             return { ok: true, memory, chip: { kind: 'memory', label: 'Memory archived', detail: memory.text.slice(0, 120) } };
+        }
+        case 'fact.add': {
+            const result = addFact(state, op, {
+                seq,
+                messageIndex: ctx.messageIndex,
+                source: ctx.source || 'director',
+                manual: ctx.manual === true,
+            });
+            if (!result.ok) return result;
+            return { ok: true, fact: result.fact, superseded: result.superseded, chip: result.chip };
+        }
+        case 'fact.retire': {
+            const result = retireFact(state, safeStr(op.id, 100), {
+                seq,
+                reason: safeStr(op.reason || evidence, 300),
+                manual: ctx.manual === true,
+            });
+            if (!result.ok) return result;
+            return { ok: true, fact: result.fact, chip: result.chip };
         }
         case 'map.pin': {
             const name = safeStr(op.name, 120);

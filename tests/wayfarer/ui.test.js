@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 
 import { createCampaign } from '../../public/scripts/extensions/wayfarer/src/schema.js';
 import { ensureEntity } from '../../public/scripts/extensions/wayfarer/src/entities.js';
+import { addFact, retireFact } from '../../public/scripts/extensions/wayfarer/src/facts.js';
 import { saveTrackerDefinition } from '../../public/scripts/extensions/wayfarer/src/trackers.js';
 import { attachSnapshot, snapshotEntries } from '../../public/scripts/extensions/wayfarer/src/timeline.js';
 import { headerHtml } from '../../public/scripts/extensions/wayfarer/src/ui/header.js';
@@ -103,11 +104,12 @@ test('map, threads, memory, cast, journal and settings panels expose their contr
     assert.ok(journal.querySelector('[data-wf-action="adopt"]'));
     assert.ok(journal.querySelector('[data-wf-action="export"]'));
     assert.ok(journal.querySelector('[data-wf-action="retry-director"]'));
-    const settings = dom(panelHtml('settings', state, { settings: { directorProfileId: 'p1', autoDirector: true, budget: 700, maxOps: 14, maxMemoryPerTurn: 5 }, profiles: [{ id: 'p1', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' }] }));
+    const settings = dom(panelHtml('settings', state, { settings: { directorProfileId: 'p1', autoDirector: true, budget: 700, maxOps: 14, maxMemoryPerTurn: 5, maxFactsPerTurn: 2 }, profiles: [{ id: 'p1', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' }] }));
     assert.ok(settings.querySelector('[data-wf-form="settings"]'));
     assert.equal(settings.querySelector('[name="directorProfileId"]').value, 'p1');
     assert.equal(settings.querySelector('[name="autoDirector"]').checked, true);
     assert.equal(settings.querySelector('[name="budget"]').value, '700');
+    assert.equal(settings.querySelector('[name="maxFactsPerTurn"]')?.value, '2');
     assert.ok(settings.querySelector('[name="chroniclerProfileId"]'));
     assert.equal(settings.querySelector('[name="autoChronicler"]').checked, true);
     assert.equal(settings.querySelector('[name="chronicleEvery"]').value, '6');
@@ -124,6 +126,19 @@ test('chronicle scenes and chapters render as escaped story cards', () => {
     assert.match(doc.querySelector('.wf-scene').textContent, /Broken Shrine · Corvin/);
     assert.equal(doc.querySelector('.wf-scene b').innerHTML, '&lt;The Bell&gt;');
     assert.equal(doc.querySelector('[data-wf-action="chronicle-now"]').disabled, true);
+});
+
+test('durable facts render with pin, retire and manual-add controls', () => {
+    const state = campaign();
+    const active = addFact(state, { text: 'Corvin owes a debt.', type: 'relationship', importance: 4, evidence: 'A debt.' }, { seq: 3 }).fact;
+    const retired = addFact(state, { text: 'The old road is closed.', type: 'place', evidence: 'Closed.' }, { seq: 3 }).fact;
+    retireFact(state, retired.id, { seq: 5, reason: 'The road reopened.' });
+    const doc = dom(panelHtml('memory', state, {}));
+    assert.match(doc.querySelector('.wf-fact').textContent, /Corvin owes a debt/);
+    assert.equal(doc.querySelector('[data-wf-action="pin-fact"]').dataset.id, active.id);
+    assert.equal(doc.querySelector('[data-wf-action="retire-fact"]').dataset.id, active.id);
+    assert.ok(doc.querySelector('[data-wf-form="fact"]'));
+    assert.equal(Array.from(doc.querySelectorAll('details')).some(item => /Retired facts/.test(item.textContent)), true);
 });
 
 test('settings excludes paid and GLM profiles', () => {

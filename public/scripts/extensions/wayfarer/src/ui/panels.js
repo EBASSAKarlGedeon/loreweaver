@@ -4,6 +4,7 @@ import { trackerDefinitions, visibleTrackers } from '../trackers.js';
 import { threadPressure } from '../snapshot.js';
 import { effectiveStats } from '../abilities.js';
 import { checkOutcome } from '../checks.js';
+import { activeFacts, factSummary, ledgerFacts, selectFacts } from '../facts.js';
 import { abilityList, avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
 
 function trackerAddForm(owner, label = 'Add tracker') {
@@ -208,6 +209,42 @@ function chroniclePanel(state, view) {
     `);
 }
 
+function factsPanel(state, view) {
+    const counts = factSummary(state);
+    const active = selectFacts(state, 12);
+    const retired = ledgerFacts(state).filter(fact => !activeFacts(state).some(open => open.id === fact.id)).slice(-6).reverse();
+    const cards = active.map(fact => {
+        const subjects = (fact.subjects || []).map(subject => subject.name).filter(Boolean).join(', ');
+        return `<article class="wf-card wf-fact${fact.pinned ? ' is-pinned' : ''}">
+            <div class="wf-card-head"><b>${esc(truncate(fact.text, 240))}</b>${pill(fact.type, 'accent')}${fact.pinned ? pill('pinned', 'title') : ''}</div>
+            <div class="wf-meta-line">${[`importance ${fact.importance}`, fact.durability, subjects, `turn ${fact.validFrom}`].filter(Boolean).map(esc).join(' · ')}</div>
+            <div class="wf-form-row">
+                <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="pin-fact" data-id="${esc(fact.id)}">${fact.pinned ? 'Unpin' : 'Pin'}</button>
+                <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="retire-fact" data-id="${esc(fact.id)}">Retire</button>
+            </div>
+        </article>`;
+    }).join('');
+    const retiredCards = retired.length ? `<details class="wf-details"><summary>${icon('clock-rotate-left')} Retired facts (${esc(counts.retired)})</summary>${retired.map(fact => `<article class="wf-card wf-fact is-retired">
+        <div class="wf-card-head"><b>${esc(truncate(fact.text, 180))}</b>${pill(fact.type || 'fact')}</div>
+        <div class="wf-meta-line">${esc(fact.retiredReason || 'retired')} · turn ${esc(fact.validFrom)}–${esc(fact.validTo ?? '?')}</div>
+    </article>`).join('')}</details>` : '';
+    return section(`Durable facts (${counts.active})`, `
+        ${cards || empty('No durable facts yet.', 'A promise, a secret, a place rule, or a bond that later scenes must honor belongs here.')}
+        ${retiredCards}
+        <details class="wf-details wf-fact-add"><summary>${icon('plus')} Add a durable fact</summary>
+            <form class="wf-form wf-form--grid" data-wf-form="fact">
+                <label>Type<select name="type"><option value="fact">Fact</option><option value="world">World</option><option value="character">Character</option><option value="relationship">Relationship</option><option value="place">Place</option><option value="item">Item</option><option value="faction">Faction</option><option value="event">Event</option><option value="secret">Secret</option></select></label>
+                <label>Importance<input type="number" name="importance" value="3" min="1" max="5"></label>
+                <label>Durability<select name="durability"><option value="long">Long</option><option value="permanent">Permanent</option><option value="scene">This scene</option></select></label>
+                <label>Subjects<input name="subjects" placeholder="Ashrith, Corvin"></label>
+                <label class="wf-form-wide">Fact<textarea name="text" rows="2" maxlength="500" placeholder="What must a later scene still honor?" required></textarea></label>
+                <label class="wf-form-wide">Triggers<input name="triggers" placeholder="bell, shrine, oath (optional)"></label>
+                <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Record fact</button></div>
+            </form>
+        </details>
+    `);
+}
+
 function memoryPanel(state, view) {
     const filter = view.memoryFilter || 'all';
     let memories = (state.memory || []).slice().reverse();
@@ -231,6 +268,7 @@ function memoryPanel(state, view) {
     }).join('') : empty('Nothing witnessed yet.', 'Memory records what a character actually saw, not everything that happened.');
     return `
         ${chroniclePanel(state, view)}
+        ${factsPanel(state, view)}
         <div class="wf-segmented">${filters}</div>
         ${body}
         <form class="wf-form" data-wf-form="memory">
@@ -432,6 +470,7 @@ function settingsPanel(state, view) {
                 <label>Injection budget <input type="number" name="budget" value="${esc(settings.budget ?? 700)}" min="200" max="700"></label>
                 <label>Max ops <input type="number" name="maxOps" value="${esc(settings.maxOps ?? 14)}" min="4" max="14"></label>
                 <label>Memory cap / turn <input type="number" name="maxMemoryPerTurn" value="${esc(settings.maxMemoryPerTurn ?? 5)}" min="1" max="5"></label>
+                <label>Fact cap / turn <input type="number" name="maxFactsPerTurn" value="${esc(settings.maxFactsPerTurn ?? 2)}" min="0" max="5"></label>
                 <label class="wf-form-wide">Chronicler profile<select name="chroniclerProfileId">${chroniclerOptions}</select></label>
                 <label class="wf-check"><input type="checkbox" name="autoChronicler" ${settings.autoChronicler !== false ? 'checked' : ''}> Keep a scene chronicle</label>
                 <label>Chronicle every <input type="number" name="chronicleEvery" value="${esc(settings.chronicleEvery ?? 6)}" min="3" max="12"> turns</label>

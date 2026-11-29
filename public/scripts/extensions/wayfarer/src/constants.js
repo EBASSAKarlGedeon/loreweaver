@@ -44,6 +44,7 @@ export const DEFAULT_SETTINGS = {
     budget: 700,
     maxOps: 14,
     maxMemoryPerTurn: 5,
+    maxFactsPerTurn: 2,
     showEchoes: true,
     checks: true,
     checkDie: 20,

@@ -5,6 +5,7 @@ import { normalizeAbilities, normalizeAction, normalizeBoost } from './abilities
 import { normalizeCheck } from './checks.js';
 import { deathFromState, normalizeDeath } from './death.js';
 import { defaultChronicle, normalizeChronicle } from './chronicle.js';
+import { defaultLedger, normalizeLedger } from './facts.js';
 
 export function createEntity({ kind = 'npc', designation = '', name = '', tier = 'Common', avatar = '', notes = '' } = {}) {
     return {
@@ -49,6 +50,7 @@ export function defaultState() {
         threads: [],
         memory: [],
         chronicle: defaultChronicle(),
+        ledger: defaultLedger(),
         journal: [],
         proposals: [],
         seq: 0,
@@ -151,6 +153,7 @@ export function normalizeState(raw) {
         notes: safeStr(thread.notes, 1000),
     }));
     state.chronicle = normalizeChronicle(raw.chronicle);
+    state.ledger = normalizeLedger(raw.ledger, state);
     state.memory = asArray(raw.memory).map(memory => ({
         id: safeStr(memory.id || uid('mem'), 60),
         text: safeStr(memory.text || '', 800),

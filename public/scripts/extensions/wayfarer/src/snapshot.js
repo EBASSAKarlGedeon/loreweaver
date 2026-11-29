@@ -2,6 +2,7 @@ import { displayName, findEntity } from './entities.js';
 import { visibleTrackers } from './trackers.js';
 import { checkDirective } from './checks.js';
 import { estimateTokens, safeStr, truncate } from './util.js';
+import { factLines, selectFacts } from './facts.js';
 
 function trackerLine(state, entity) {
     return visibleTrackers(state, entity, { includeHidden: true })
@@ -20,11 +21,11 @@ function memoryWitnesses(state, memory) {
         .join(', ');
 }
 
-export const SECTION_ORDER = ['scene', 'rule', 'hero', 'present', 'threads', 'pressure', 'chronicle', 'continuity', 'memory', 'action', 'referee', 'narration'];
+export const SECTION_ORDER = ['scene', 'rule', 'hero', 'present', 'threads', 'pressure', 'chronicle', 'facts', 'continuity', 'memory', 'action', 'referee', 'narration'];
 
 const SECTION_CAPS = {
     scene: 700, rule: 300, hero: 800, present: 900, threads: 1000, pressure: 600,
-    chronicle: 1500, continuity: 500, memory: 900, action: 500, referee: 1200, narration: 1500,
+    chronicle: 1500, facts: 1000, continuity: 500, memory: 900, action: 500, referee: 1200, narration: 1500,
 };
 
 function fitLines(section, cap) {
@@ -111,6 +112,9 @@ function sectionList(state) {
 
     const story = chronicleLines(state);
     if (story.length) sections.push({ id: 'chronicle', priority: 6.8, cap: SECTION_CAPS.chronicle, lines: story });
+
+    const facts = factLines(state);
+    if (facts.length) sections.push({ id: 'facts', priority: 6.6, cap: SECTION_CAPS.facts, lines: facts });
 
     const lastJournal = [...(state.journal || [])].reverse().find(j => j.summary);
     if (lastJournal) {
@@ -259,6 +263,7 @@ export function stateDigest(state) {
         })),
         threads: (state.threads || []).filter(t => t.status === 'open').map(t => ({ id: t.id, title: t.title, kind: t.kind, openedSeq: t.openedSeq })),
         memory: (state.memory || []).filter(m => !m.archived).slice(-10).map(m => ({ id: m.id, text: truncate(m.text, 300), witnesses: m.witnesses })),
+        facts: selectFacts(state, 8).map(f => ({ id: f.id, type: f.type, text: truncate(f.text, 240), importance: f.importance, durability: f.durability, subjects: f.subjects })),
         map: (state.map?.pins || []).slice(-20),
     };
 }

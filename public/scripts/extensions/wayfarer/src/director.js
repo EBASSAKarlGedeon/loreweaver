@@ -32,6 +32,8 @@ Allowed ops (use only these):
 - {"op":"thread.resolve","id":"","evidence":""}
 - {"op":"memory.add","text":"","kind":"fact|bond|debt|secret|place|loss","witnesses":[""],"quote":"","evidence":""}
 - {"op":"memory.archive","id":"","evidence":""}
+- {"op":"fact.add","type":"world|character|relationship|place|item|faction|event|secret","text":"","importance":3,"durability":"permanent|long|scene","subjects":[""],"triggers":[""],"supersedes":"","evidence":""}
+- {"op":"fact.retire","id":"","reason":"","evidence":""}
 - {"op":"map.pin","name":"","x":50,"y":50,"region":"","status":"known","notes":"","evidence":""}
 - {"op":"map.move","id":"","x":50,"y":50,"evidence":""}
 
@@ -47,6 +49,7 @@ Hard rules:
 - Prefer fewer, stronger ops. Maximum ${OP_LIMIT} ops.
 - Keep every string under 400 characters. Keep the summary under 400 characters.
 - The summary is continuity data, not prose. Do not put HP/MP, stamina, levels, exp, coins, tracker names, or any other game terms in it. Describe the fictional change.
+- Durable facts are truths a later scene must still honor: a promise, a secret, a place's rule, a relationship, an item's owner. Add at most two when the turn establishes one; do not restate sheet values, trackers, or what merely happened. To replace an active fact, put its id in supersedes. Retire a fact only when the fiction ends it. Never put game terms or numbers in a fact.
 - If nothing changed, return {"scene":{},"ops":[],"summary":""}.
 `;
 
