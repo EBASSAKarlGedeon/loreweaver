@@ -1,7 +1,6 @@
 // Loreweaver sync: browser-facing status endpoints (login-protected).
 // Mounted at /api/sync-status. These are for the UI status block only;
 // device-to-hub traffic stays on /api/sync with bearer tokens.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +8,7 @@ import express from 'express';
 
 import { getConfigValue } from '../util.js';
 import { requireLoginMiddleware } from '../users.js';
+import { readSettingsApplied } from '../sync/settings-applied.js';
 
 const router = express.Router();
 
@@ -30,19 +30,16 @@ function readSyncConfig() {
 }
 
 /**
- * Hash of the local settings.json, so the browser can notice when sync
- * replaced it and re-apply settings (see public/scripts/sync-status.js).
+ * What sync last wrote to settings.json, so the browser can re-apply settings
+ * only when sync replaced them. The file's own hash is deliberately not
+ * reported: the browser rewrites settings.json on every save, and treating
+ * that as "sync changed settings" re-ran the whole boot loader for no reason
+ * (PITFALLS #58).
  * @param {string} handle
- * @returns {string|null}
+ * @returns {{hash: string, at: number}|null}
  */
-function settingsHash(handle) {
-    try {
-        const file = path.join(globalThis.DATA_ROOT, handle, 'settings.json');
-        const buf = fs.readFileSync(file);
-        return crypto.createHash('sha256').update(buf).digest('hex');
-    } catch {
-        return null;
-    }
+function settingsApplied(handle) {
+    return readSettingsApplied(globalThis.DATA_ROOT, handle);
 }
 
 /**
@@ -63,7 +60,7 @@ router.get('/', requireLoginMiddleware, async (_request, response) => {
         hubUrl: config.hubUrl,
         intervalSeconds: config.intervalSeconds,
         lastRun: lastRunResult,
-        settingsHash: settingsHash(handle),
+        settingsApplied: settingsApplied(handle),
     });
 });
 
@@ -78,7 +75,8 @@ router.post('/run', requireLoginMiddleware, async (_request, response) => {
     }
     const { runSyncOnce } = await import('../sync/index.js');
     const result = await runSyncOnce();
-    response.json({ result });
+    const handle = _request.user?.handle ?? 'default-user';
+    response.json({ result, settingsApplied: settingsApplied(handle) });
 });
 
 /**

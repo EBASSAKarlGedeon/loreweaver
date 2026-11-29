@@ -10,6 +10,7 @@ import { createSyncRouter, resetHubState } from '../../src/endpoints/sync.js';
 import { createSyncEngine } from '../../src/sync/engine.js';
 import { createHttpTransport } from '../../src/sync/transport-http.js';
 import { sha256Hex } from '../../src/sync/state.js';
+import { readSettingsApplied } from '../../src/sync/settings-applied.js';
 
 const tmpRoots = [];
 let httpServer = null;
@@ -473,5 +474,29 @@ describe('sync engine', () => {
         // A picks the merged result up and nothing regresses.
         await engineA();
         expect(JSON.parse(rf(a.dataRoot, 'settings.json'))).toEqual({ theme: 'dark', extA: 'a1', extB: 'b1' });
+    });
+
+    test('settings.json: only sync writes are marked for the UI to re-apply', async () => {
+        const a = makeClientDir('a');
+        const b = makeClientDir('b');
+        const s = (mark) => JSON.stringify({ theme: 'dark', mark });
+        wf(a.dataRoot, 'settings.json', s('a0'));
+        const engineA = makeEngine({ deviceId: 'mark-a', client: a });
+        const engineB = makeEngine({ deviceId: 'mark-b', client: b });
+
+        // A pushes its own settings: sync did not replace the local file.
+        await engineA();
+        expect(readSettingsApplied(a.dataRoot, 'default-user')).toBeNull();
+
+        // B pulls them: sync wrote B's settings.json, so B may re-apply.
+        await engineB();
+        const pulled = readSettingsApplied(b.dataRoot, 'default-user');
+        expect(pulled).not.toBeNull();
+        expect(pulled.hash).toBe(sha256Hex(rf(b.dataRoot, 'settings.json')));
+
+        // The browser then saves its own settings: the marker must not move,
+        // otherwise the page would re-apply settings on its own saves.
+        wf(b.dataRoot, 'settings.json', s('browser-save'));
+        expect(readSettingsApplied(b.dataRoot, 'default-user').hash).toBe(pulled.hash);
     });
 });

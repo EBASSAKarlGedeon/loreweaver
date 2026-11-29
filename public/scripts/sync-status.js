@@ -1,17 +1,25 @@
 // Loreweaver sync: UI status block in the User Settings panel.
 // Injects itself; hidden entirely when sync is disabled on this instance.
 import { getRequestHeaders, getSettings, is_send_press } from '../script.js';
+import { decideSettingsReapply } from './sync-applied-settings.js';
 
 const MODULE_NAME = 'loreweaver-sync-status';
 
 /** Injected once. */
 let injected = false;
 
-/** settings.json hash as last seen; a change means sync replaced the file. */
-let lastSettingsHash = null;
+/**
+ * Marker hash of the settings.json bytes the UI last applied. Only sync's own
+ * writes move it (see sync-applied-settings.js); the browser's saves do not.
+ * @type {string|null}
+ */
+let appliedSettingsHash = null;
 
 /** Re-applying settings concurrently with this flag would loop; guards it. */
 let reloadingSettings = false;
+
+/** Sync writes older than this were already in the settings this page loaded. */
+const PAGE_LOADED_AT = Date.now();
 
 /**
  * Format the last-run result into a short human line.
@@ -86,22 +94,37 @@ function buildBlock() {
 /**
  * Sync replaced settings.json on disk: re-fetch and re-apply it so the
  * running UI stops overwriting the synced file with a stale copy (the
- * old silent ping-pong). Skipped during an active generation.
+ * old silent ping-pong).
+ *
+ * Only sync's own writes count. Watching the file's hash made this fire on
+ * every save this browser made, re-running the boot loader (API reconnect,
+ * preset re-selection, regex-preset toast) for no reason (PITFALLS #58).
+ * @param {{hash: string, at: number}|null} applied Marker from /api/sync-status
  */
-async function maybeReloadSettings(newHash) {
-    if (!newHash || reloadingSettings || newHash === lastSettingsHash) {
+async function maybeReloadSettings(applied) {
+    const decision = decideSettingsReapply({
+        applied,
+        appliedHash: appliedSettingsHash,
+        pageLoadedAt: PAGE_LOADED_AT,
+        reloading: reloadingSettings,
+        generating: is_send_press,
+    });
+    if (decision === 'no') {
+        // Remember what this page has seen so the marker is not re-applied on
+        // every poll. A generation in progress must NOT move the baseline.
+        if (applied?.hash && !reloadingSettings) {
+            appliedSettingsHash = applied.hash;
+        }
         return;
     }
-    const firstObservation = lastSettingsHash === null;
-    lastSettingsHash = newHash;
-    // First observation is just the baseline, not a change.
-    if (firstObservation || is_send_press) {
+    if (decision === 'later') {
         return;
     }
+    appliedSettingsHash = applied.hash;
     reloadingSettings = true;
     try {
         await getSettings();
-        console.info('[' + MODULE_NAME + '] Synced settings changed on disk; settings re-applied.');
+        console.info('[' + MODULE_NAME + '] Sync replaced settings; settings re-applied.');
     } catch (err) {
         console.warn('[' + MODULE_NAME + '] Failed to re-apply synced settings:', err);
     } finally {
@@ -126,7 +149,7 @@ function renderStatus(data) {
     }
     const lastRun = data.lastRun ?? null;
     text.textContent = describeLastRun(lastRun);
-    void maybeReloadSettings(data.settingsHash);
+    void maybeReloadSettings(data.settingsApplied ?? null);
     // Porting progress bar (only when the engine reports a path count).
     const progressBox = document.querySelector('#lw-sync-progress');
     const progressFill = document.querySelector('#lw-sync-progress-fill');
@@ -198,9 +221,9 @@ async function onSyncNow() {
             method: 'POST',
             headers: getRequestHeaders(),
         });
-        const { result } = await res.json();
+        const { result, settingsApplied } = await res.json();
         if (result) {
-            renderStatus({ enabled: true, lastRun: result });
+            renderStatus({ enabled: true, lastRun: result, settingsApplied });
             toastr.info(describeLastRun(result), 'Sync');
         }
     } catch (err) {

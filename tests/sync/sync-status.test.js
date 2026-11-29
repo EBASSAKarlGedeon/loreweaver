@@ -92,6 +92,27 @@ describe('sync-status router', () => {
         expect(res2.body.conflicts[0].size).toBe(5);
     });
 
+    test('reports what sync wrote to settings.json, not the file hash', async () => {
+        const app = makeApp();
+        // Sync never applied settings on this device: no marker.
+        const first = await request(app).get('/api/sync-status');
+        expect(first.status).toBe(200);
+        expect(first.body.settingsApplied).toBeNull();
+        expect(first.body.settingsHash).toBeUndefined();
+
+        const { recordSettingsApplied } = await import('../../src/sync/settings-applied.js');
+        const marker = recordSettingsApplied(tmpDir, 'default-user', '{"a":1}', 1700000000000);
+        const second = await request(app).get('/api/sync-status');
+        expect(second.body.settingsApplied).toEqual(marker);
+
+        // A browser save rewrites the file; the reported marker does not move,
+        // so the UI does not re-apply settings on its own saves.
+        fs.mkdirSync(path.join(tmpDir, 'default-user'), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, 'default-user', 'settings.json'), '{"a":2}');
+        const third = await request(app).get('/api/sync-status');
+        expect(third.body.settingsApplied.hash).toBe(marker.hash);
+    });
+
     test('run triggers runSyncOnce and returns its result', async () => {
         const app = makeApp();
         const res = await request(app).post('/api/sync-status/run');
@@ -99,6 +120,8 @@ describe('sync-status router', () => {
         // Hub is unreachable (127.0.0.1:1): the run reports offline.
         expect(res.body.result).not.toBeNull();
         expect(res.body.result.offline).toBe(true);
+        // The reload hook gets the same marker as GET / for this run.
+        expect(res.body.settingsApplied).toBeNull();
     });
 
     test('run returns 400 when role is hub', async () => {

@@ -27,6 +27,8 @@ import {
     sha256Hex,
     syncStateDir,
 } from '../sync/state.js';
+import { recordSettingsApplied } from '../sync/settings-applied.js';
+import { SETTINGS_PATH } from '../sync/settings-merge.js';
 
 const SYNC_CONFIG = {
     get maxFileBytes() {
@@ -477,6 +479,11 @@ export function createSyncRouter(dataRoot, options = {}) {
                 await moveToTrash(absPath, trashDir, relPath);
             }
             await atomicWriteFile(absPath, buffer, mtimeMs);
+            if (relPath === SETTINGS_PATH) {
+                // Hub's own UI: the file was replaced by a device, not by a
+                // local save, so it may safely re-apply settings.
+                recordSettingsApplied(dataRoot, handle, buffer);
+            }
             const entry = state.changeLog.append({
                 path: relPath, op: 'put', hash: actualHash, size: buffer.length, deviceId: response.locals.deviceId,
             });

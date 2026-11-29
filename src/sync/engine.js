@@ -21,6 +21,7 @@ import { BaseTable, loadOrCreateDevice, syncStateDir } from './state.js';
 import { createHttpTransport } from './transport-http.js';
 import { planMerge } from './merge.js';
 import { SETTINGS_PATH, mergeSettingsBuffers } from './settings-merge.js';
+import { recordSettingsApplied } from './settings-applied.js';
 
 /**
  * @typedef {Object} SyncRunResult
@@ -312,6 +313,7 @@ export function createSyncEngine(options) {
         await atomicWriteFile(resolveSyncPath(root, relPath), got.body, got.mtimeMs);
         base.set(relPath, { hash: got.hash ?? R.hash, size: got.body.length, mtimeMs: got.mtimeMs ?? Date.now(), hubRev: change?.seq ?? R.rev });
         await snapshotSettingsBase(relPath, got.body);
+        noteSettingsApplied(relPath, got.body);
         result.pulled++;
     }
 
@@ -358,6 +360,7 @@ export function createSyncEngine(options) {
                         await atomicWriteFile(resolveSyncPath(root, relPath), merged.content);
                         base.set(relPath, { hash: hashBuffer(merged.content), size: merged.content.length, mtimeMs: Date.now(), hubRev: put.json.seq });
                         await snapshotSettingsBase(relPath, merged.content);
+                        noteSettingsApplied(relPath, merged.content);
                         result.pushed++;
                         if (merged.conflictKeys?.length) {
                             result.conflicts.push({ path: relPath, kind: `settings-merge (${merged.conflictKeys.length} keys)` });
@@ -449,6 +452,20 @@ export function createSyncEngine(options) {
         }
     }
 
+    /**
+     * Mark settings.json as replaced by sync (not by the browser's own save),
+     * so the UI re-applies it. Only the pull/merge writes below call this; a
+     * mere push leaves the local file alone and must not reload the page.
+     * @param {string} relPath
+     * @param {Buffer|null} buffer Bytes just written
+     */
+    function noteSettingsApplied(relPath, buffer) {
+        if (relPath !== SETTINGS_PATH || !buffer) {
+            return;
+        }
+        recordSettingsApplied(dataRoot, handle, buffer);
+    }
+
     /** Persist the common-ancestor bytes for settings.json. */
     async function snapshotSettingsBase(relPath, buffer) {
         if (relPath !== SETTINGS_PATH || !buffer) {
@@ -480,6 +497,7 @@ export function createSyncEngine(options) {
         await atomicWriteFile(resolveSyncPath(root, relPath), got.body, got.mtimeMs);
         base.set(relPath, { hash: got.hash ?? R.hash, size: got.body.length, mtimeMs: got.mtimeMs ?? Date.now(), hubRev: change?.seq ?? R.rev });
         await snapshotSettingsBase(relPath, got.body);
+        noteSettingsApplied(relPath, got.body);
         return true;
     }
 
