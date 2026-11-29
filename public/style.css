@@ -141,8 +141,9 @@
 }
 
 html {
-    /*fix for chrome flickering on blurred divs*/
-    -webkit-transform: translateZ(0);
+    /* No transform here: a transform on the root element becomes the Gecko backdrop root, and
+       the #chat backdrop-filter then samples the blank canvas instead of #bg1 on a reloaded tab
+       (flat slate chat column in Zen/Firefox). See docs/FAQ.md. */
     -webkit-backface-visibility: hidden;
     -webkit-perspective: 1000;
 }

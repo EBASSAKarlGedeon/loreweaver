@@ -457,3 +457,37 @@ leaving it on *Follow the active profile* restores the old behaviour.
 **Nothing to misread**: the dropdown lists the profiles' own `model` field, so
 `Cheaper — google/gemma-4-31b-it:free` is the profile that was rate-limited in the entry above,
 visible before a single token is spent.
+
+## Chat column is a flat slate panel in Firefox/Zen but glassy in Chrome
+
+**Symptom**: with a theme whose *chat tint* is transparent (Azure: `chat_tint_color:
+`rgba(23, 23, 23, 0)`), the message column renders as flat opaque grey `#585E6A` with no trace of the
+background image, while Chrome on the same server, chat and theme shows the bedroom blurred through it.
+Reloading never fixes it; resizing the OS window by a few pixels does, and the next reload brings it
+back. Measured 2026-11-29, root-caused and fixed the same day.
+
+**Cause**: `html { -webkit-transform: translateZ(0) }` in `public/style.css` (an upstream "fix for
+chrome flickering on blurred divs"). A transform on the root element makes `html` the *backdrop root*
+for `#chat { backdrop-filter: blur(11px) }`. When the page is loaded into a window that already has a
+composited surface — every reload, and every session-restored tab — Gecko does not fold `#bg1` (the
+`position: absolute; z-index: -1; background-attachment: fixed` background layer) into that sample, so
+the filter blurs the blank white canvas. The colour is exactly that: the blur tint
+`rgba(23, 30, 33, 0.61)` over white is `(113, 117, 119)`, and the message tint `rgba(0, 13, 57, 0.22)` on
+top gives `(88, 94, 105)` — the observed `#585E6A` within 1/255 per channel. Chrome includes the layer
+either way, which is why only Gecko looks wrong.
+
+Two red herrings worth recording, because both were chased first: Zen's **compact mode** (it clips the
+content pane, and while the transform was present it produced the same flat sample and even ignored a
+window resize) and **browser extensions** (a blank profile with none installed reproduced it). Both are
+harmless now; leave compact mode on if you like it.
+
+**Fix**: the transform is gone from the `html` rule in `public/style.css` (`-webkit-backface-visibility`
+and `-webkit-perspective` stay; they are inert without it, and the perspective was unitless, i.e. never
+applied). Verified in real Zen 1.24.3b with a **blank profile and no extensions**: navigating into an
+existing window and four consecutive reloads all paint the blurred background immediately. Chrome is not
+affected either way (its backdrop includes the fixed layer with or without the transform), so the Chrome
+look does not change.
+
+**Check**: with the theme's chat tint transparent, `#chat` shows the blurred background image on a plain
+reload. If it is flat `#585E6A` again, look for a `transform`/`filter`/`will-change` on `html` or on any
+ancestor of `#chat` that would make that ancestor the backdrop root.
