@@ -77,6 +77,7 @@ export function normalizeFact(raw, index = 0, state = null) {
         supersededBy,
         pinned: raw.pinned === true,
         witnessedBy: dedupeStrings(raw.witnessedBy).slice(0, 12),
+        knownBy: subjectList(state || { cast: {}, hero: {} }, raw.knownBy || raw.knows),
         retiredReason: safeStr(raw.retiredReason, 300),
         createdAt: safeStr(raw.createdAt, 40) || nowIso(),
         updatedAt: safeStr(raw.updatedAt, 40) || nowIso(),
@@ -160,6 +161,7 @@ export function addFact(state, input, { seq = 0, messageIndex = null, source = '
         supersededBy: '',
         pinned: input?.pinned === true,
         witnessedBy: dedupeStrings(input?.witnessedBy).slice(0, 12),
+        knownBy: subjectList(state, input?.knownBy),
         retiredReason: '',
         createdAt: now,
         updatedAt: now,
@@ -178,6 +180,7 @@ export function addFact(state, input, { seq = 0, messageIndex = null, source = '
 }
 
 export function updateFact(state, id, patch = {}) {
+    if (!state) return { ok: false, error: 'fact.update: no state' };
     const fact = ledgerFacts(state).find(item => item.id === id);
     if (!fact) return { ok: false, error: 'fact.update: no fact' };
     if (patch.text !== undefined) {
@@ -191,6 +194,7 @@ export function updateFact(state, id, patch = {}) {
     if (patch.durability !== undefined) fact.durability = FACT_DURABILITY.includes(patch.durability) ? patch.durability : fact.durability;
     if (patch.subjects !== undefined) fact.subjects = subjectList(state, patch.subjects);
     if (patch.triggers !== undefined) fact.triggers = dedupeStrings(patch.triggers).slice(0, 8).map(value => safeStr(value, 60));
+    if (patch.knownBy !== undefined) fact.knownBy = subjectList(state, patch.knownBy);
     fact.updatedAt = nowIso();
     return { ok: true, fact };
 }

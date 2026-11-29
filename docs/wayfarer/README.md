@@ -20,6 +20,12 @@ and no state block pasted into the prompt by the player. The chat stays the chat
   private tracker added from its sheet.
 - Each completed turn stores a full state snapshot in the message receipt, so editing, swiping, deleting, or
   rewinding a turn restores the exact ledger of the previous turn instead of guessing from transcript text.
+- Durable facts, a derived scene/chapter Chronicle, and a Memory Atlas keep long campaigns coherent without
+  replaying the whole transcript. Facts retain provenance, supersession and secret knowledge.
+- Active World Info is read through Loreweaver's own loader and fed to the director as bounded setting lore;
+  the World tab shows what activated this turn.
+- Local d20/d100 checks resolve before the model writes, and the life tracker can end a campaign in a dedicated
+  ending scene. Neither mechanic is ever narrated as a stat block.
 - Prose stays fiction. Exact vitals remain in the private prompt and in the UI; a turn's tracker changes
   appear only as separate echo chips with signed deltas.
 - Only free Connection Manager profiles are listed; the default is OpenRouter Nemotron free.
@@ -70,18 +76,29 @@ the director can also award XP through `hero.xp`.
 ### Run a turn
 
 After a completed AI message Wayfarer waits 650 ms, then sends one bookkeeping request to the selected free
-profile. The request receives a bounded state digest and recent transcript context. The response must contain
+profile. The request receives a bounded state digest, active lore, and recent transcript context. The response must contain
 a `scene`, an `ops` array, and a short `summary`. Invalid JSON triggers exactly one repair request; a second
 failure is reported without applying partial bookkeeping.
 
 Each op must carry an evidence quote from the turn unless it is a manual or adoption action. Ops are
-whitelisted, clamped, deduplicated, and capped at 14 per pass. Memory additions are capped at 5 per turn.
+whitelisted, clamped, deduplicated, and capped at 14 per pass. Memory additions are capped at 5 per turn and durable facts at 2.
 The result is written to the message receipt and the Journal.
 
 The main-chat injection carries the exact sheet values and a priority narration contract: the model writes
 fiction only, never stat names, numbers, checks, rolls, or status headers. Resource receipts compute a signed
 delta from the previous value, so the echo under the message can show `HP 96/100 −4` without the prose ever
 mentioning HP. The interface shows mechanics; the story does not.
+
+### Checks and endings
+
+The composer's **Check** control opens a local d20/d100 referee. Choose a stat, a DC band and an optional
+tracker to spend; the roll happens before the message is sent. The pending outcome is injected for the next
+assistant turn as fiction-facing direction, while the exact roll stays in the check receipt and echo. Active
+abilities add their bonus only to their own stat.
+
+If the life tracker reaches zero, Wayfarer enters game over: the composer locks, the HUD shows the ending, and
+a dedicated Journal card holds the closing prose. No synthetic chat message is inserted. Rewinding the lethal
+turn clears death and unlocks the composer.
 
 ### Trackers
 
@@ -98,6 +115,32 @@ Removing a definition removes its rows everywhere and records an opt-out so norm
 it. Saving the definition again clears that opt-out. A tracker added to one NPC is local to that NPC and never
 promotes itself into the world table.
 
+### Memory layers
+
+Wayfarer keeps four layers deliberately separate:
+
+- **State** is authoritative: scene, sheets, trackers, threads and presence. Every other layer is derived.
+- **Chronicle** is the story so far: prose scene cards every six turns, grouped into chapters. It never stores
+  mechanics or replaces the sheet.
+- **Fact Ledger** is durable truth: promises, secrets, place rules, bonds and ownership. Each fact needs an
+  evidence quote, can supersede an older fact while keeping its provenance, and can name who knows a secret.
+- **Memory** is what a character witnessed this turn. It is short-lived by nature; pinned and important notes
+  feed first, and each note can belong to one character.
+
+The **Memory Atlas** projects scenes, facts, memories, threads and cast onto one timeline with source jumps.
+Secret facts stay behind a reveal button until the player chooses to see them.
+
+**Continuity review** is manual and diagnostic. It checks the recent prose against canonical state and reports
+findings with a verified quote and a suggestion; it never rewrites or applies anything by itself.
+
+### Lore and World Info
+
+Before each director pass Wayfarer reads the active World Info through Loreweaver's loader. Always-on entries
+are kept; keyword, selective and chance entries are tested against the last few messages, the current scene and
+any pending action. Entries are ordered by World Info priority and capped at six (configurable to eight) and
+1,400 characters, so a large lorebook cannot crowd out the sheet. The **World** tab lists what is in play and
+has a manual refresh.
+
 ### Timeline and rewind
 
 Every completed director pass writes a full snapshot to the assistant message's `extra.wayfarer.snapshot`.
@@ -112,15 +155,16 @@ bounded rebuild.
 ### Panels
 
 - **Hero**: current sheet, resources, stats, XP, abilities, conditions, notes, edit form.
-- **Map**: pins with coordinates, region, status, and notes; add a place manually.
+- **Map**: pins with coordinates, region, status, and notes; add a place manually; active lore and refresh.
 - **Threads**: open and resolved quests/threads; open or resolve manually.
-- **Memory**: All / Ledger / Notes / Archived views, witness labels, manual record form, archive action.
+- **Memory**: Memory Atlas, Chronicle, Fact Ledger, continuity review, All / Ledger / Notes / Archived views,
+  witness and owner labels, pin/edit/archive/delete, manual record form.
 - **Cast**: present and absent entities, search, add cast, merge two entries; each card has trackers, stats,
   level, conditions, avatar, and its own sheet editor.
 - **Journal**: adoption review, Timeline snapshots with restore/edit, turn receipts, op chips, retry,
   export/import.
-- **Settings**: campaign summary, world tracker definitions, end campaign, director profile, automation toggles,
-  injection budget, op/memory caps, adoption, data tools, build/profile footer.
+- **Settings**: campaign summary, world tracker definitions, end campaign, director/chronicler/continuity
+  profiles, automation toggles, injection budget, op/memory/fact/lore caps, data tools, build/profile footer.
 - **Start**: create or replace a campaign.
 
 ### End a campaign
@@ -153,9 +197,10 @@ scope for this version.
 
 - Injection is capped at 700 estimated tokens and is configurable down to 200. The cap is a character-based
   estimate (4 characters per token), not a provider-side tokenizer count.
-- One director call per completed turn; the only extra call is the strict repair attempt.
-- No pre-call referee. Safety and continuity are enforced by the prompt contract, schema validation,
-  evidence gates, and the review UI.
+- One director call per completed turn; the only extra call is the strict repair attempt. The Chronicler runs
+  every six turns on its own profile. Continuity review is manual.
+- Checks are local and deterministic after the player rolls; the model never rolls or invents the outcome.
+- Continuity is diagnostic: findings never auto-rewrite prose or state.
 - Rewind restores Wayfarer state and removes later receipts; it does not delete or rewrite chat messages.
   Regenerate or edit the chat from the restored turn.
 - Snapshots live in message metadata, so deleting a message also removes that turn's snapshot. The previous
@@ -172,7 +217,8 @@ npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet
 The test suite uses `node:test` and `jsdom`; it does not need a browser or network. The review screenshots in
 `docs/wayfarer/reviews/` were captured from the separate `Loreweaver-rpg` test checkout. The 22 baseline
 captures cover 1440x900, 728x900, and 375x800 in dark and simulated light; the seven `wave1-*` captures record
-the final tracker, timeline and mobile layouts at 1440x1800 and 500x1800 in dark.
+the final tracker, timeline and mobile layouts at 1440x1800 and 500x1800 in dark. They predate the memory,
+lore and resolution surfaces; those panels are covered by markup tests but still need a fresh visual pass.
 
 The RPG-Engine parity audit is in [`RPG-ENGINE-GAP.md`](RPG-ENGINE-GAP.md); [`feature-picker.html`](feature-picker.html)
 is the same table as a selectable picker.

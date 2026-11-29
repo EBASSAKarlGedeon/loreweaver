@@ -92,6 +92,14 @@ export function resolveAssistantIndex(chat, index) {
     return -1;
 }
 
+// A recap or durable fact is read back to the prose model. If game language
+// slips into it, the recap would teach the narrator to do the same.
+const MECHANIC = /\b(hp|mp|xp|d20|d100|dc)\b|\b\d+\s*(hp|mp|xp|damage|coins?|gold)\b|\b(hit points?|experience points?|tracker|dice roll|ability check)\b/i;
+
+export function proseOnly(text) {
+    return !!text && !MECHANIC.test(String(text));
+}
+
 export function dedupeStrings(values) {
     const seen = new Set();
     const out = [];

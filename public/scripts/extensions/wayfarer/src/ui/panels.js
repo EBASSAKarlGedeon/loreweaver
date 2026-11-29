@@ -6,6 +6,8 @@ import { effectiveStats } from '../abilities.js';
 import { checkOutcome } from '../checks.js';
 import { activeFacts, factSummary, ledgerFacts, selectFacts } from '../facts.js';
 import { ATLAS_FILTERS, atlasCounts, atlasEntries, worldIndex } from '../atlas.js';
+import { continuitySummary } from '../continuity.js';
+import { loreSummary } from '../lore.js';
 import { abilityList, avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
 
 function trackerAddForm(owner, label = 'Add tracker') {
@@ -123,7 +125,23 @@ function heroPanel(state, view = {}) {
         </details>`;
 }
 
-function mapPanel(state) {
+function lorePanel(state, view) {
+    const summary = loreSummary(state);
+    const entries = state.lore?.entries || [];
+    const rows = entries.map(entry => `<article class="wf-card wf-lore-card">
+        <div class="wf-card-head"><b>${esc(entry.title)}</b>${entry.source ? pill(entry.source, 'accent') : ''}${entry.constant ? pill('always') : ''}</div>
+        <p class="wf-prose">${esc(truncate(entry.text, 700))}</p>
+        ${(entry.keys || []).length ? `<div class="wf-pills">${entry.keys.slice(0, 6).map(key => pill(key)).join('')}</div>` : ''}
+    </article>`).join('');
+    return section(`Lore in play${summary.count ? ` (${summary.count})` : ''}`, `
+        <div class="wf-form-row"><button class="wf-btn wf-btn--small" data-wf-action="refresh-lore" ${view.loreBusy ? 'disabled' : ''}>${view.loreBusy ? 'Reading World Info…' : 'Refresh from World Info'}</button></div>
+        <p class="wf-muted wf-small">Wayfarer reads the active World Info before each director pass. Always-on entries are kept; keyword entries match the last few messages, the scene and the player's action. Recaps stay capped so they cannot crowd out the scene.</p>
+        ${rows || empty('No lore activated yet.', 'A keyword entry activates when the recent prose names it; an always-on entry activates every turn.')}
+        ${summary.at ? `<p class="wf-muted wf-small">Last read at turn ${esc(summary.seq)}${summary.sources.length ? ` · ${esc(summary.sources.join(', '))}` : ''}.</p>` : ''}
+    `);
+}
+
+function mapPanel(state, view) {
     const pins = state.map?.pins || [];
     const pinHtml = pins.map(pin => `
         <button class="wf-pin" style="left:${esc(pin.x)}%;top:${esc(pin.y)}%" data-wf-action="open" data-wf-tab="map" title="${esc(pin.name)}">
@@ -140,6 +158,7 @@ function mapPanel(state) {
             ${pins.length ? '' : '<div class="wf-map-empty">The map is still dark.</div>'}
         </div>
         ${section(`Places ${pins.length ? `(${pins.length})` : ''}`, list)}
+        ${lorePanel(state, view)}
         <form class="wf-form wf-form--grid" data-wf-form="pin">
             <label>Place<input name="name" placeholder="The Ashen Gate" required></label>
             <label>Region<input name="region" placeholder="North reach"></label>
@@ -215,6 +234,26 @@ function factTypeOptions(selected = 'fact') {
         `<option value="${type}" ${selected === type ? 'selected' : ''}>${type[0].toUpperCase() + type.slice(1)}</option>`).join('');
 }
 
+function continuityPanel(state, view) {
+    const summary = continuitySummary(state);
+    const findings = state.continuity?.findings || [];
+    const cards = findings.map(finding => `<article class="wf-card wf-continuity-card">
+        <div class="wf-card-head"><b>${esc(truncate(finding.summary, 240))}</b>${pill(finding.kind, 'accent')}${pill(finding.severity, finding.severity === 'high' ? 'danger' : finding.severity === 'medium' ? 'warn' : '')}</div>
+        ${finding.evidence ? quote(finding.evidence) : '<p class="wf-error wf-small">No quote attached.</p>'}
+        ${finding.suggestion ? `<p class="wf-muted wf-small">${esc(finding.suggestion)}</p>` : ''}
+        <div class="wf-meta-line">${finding.verified ? 'quote found in transcript' : 'quote unverified'}</div>
+    </article>`).join('');
+    const body = `<details class="wf-details wf-continuity" ${findings.length ? 'open' : ''}>
+        <summary>${icon('link')} Continuity findings${summary.total ? ` (${esc(summary.total)})` : ''}</summary>
+        <div class="wf-form-row"><button class="wf-btn wf-btn--small" data-wf-action="continuity-review" ${view.continuityBusy ? 'disabled' : ''}>${view.continuityBusy ? 'Reviewing…' : 'Review continuity'}</button></div>
+        ${state.continuity?.error ? `<p class="wf-error">${esc(state.continuity.error)}</p>` : ''}
+        ${cards || (summary.reviewedSeq ? '<p class="wf-muted wf-small">No contradictions or dropped threads were found.</p>' : '<p class="wf-muted wf-small">No review yet. The reviewer reads recent prose against the sheet, chronicle and facts; it never edits them.</p>')}
+        ${summary.unverified ? `<p class="wf-muted wf-small">${esc(summary.unverified)} finding${summary.unverified === 1 ? '' : 's'} could not be matched to an exact quote.</p>` : ''}
+        <p class="wf-muted wf-small">${summary.reviewedSeq ? `Last reviewed at turn ${esc(summary.reviewedSeq)}.` : ''} This is a warning list, not a rewrite.</p>
+    </details>`;
+    return section('Continuity', body, { action: summary.high ? pill(`${summary.high} high`, 'danger') : '' });
+}
+
 function atlasPanel(state, view) {
     const filter = view.atlasFilter || 'all';
     const reveal = view.atlasReveal === true;
@@ -231,7 +270,7 @@ function atlasPanel(state, view) {
     </div>`).join('') : empty('Nothing under this lens yet.', 'Scenes, durable facts, witnessed memories and threads gather here.');
     const index = worldIndex(state, { reveal });
     const entityCards = index.entities.slice(0, 12).map(entity => `<button class="wf-atlas-entity" data-wf-action="open-cast" data-name="${esc(entity.name)}">
-        <b>${esc(entity.name)}</b><small>${esc([entity.tier, entity.status, `${entity.count} fact${entity.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '))}</small>
+        <b>${esc(entity.name)}</b><small>${esc([entity.tier, entity.status, `${entity.count} fact${entity.count === 1 ? '' : 's'}`, entity.secretsKnown ? `${entity.secretsKnown} secret${entity.secretsKnown === 1 ? '' : 's'} known` : ''].filter(Boolean).join(' · '))}</small>
     </button>`).join('');
     const placeCards = index.places.slice(0, 12).map(place => `<div class="wf-atlas-place"><b>${esc(place.name)}</b><small>${esc(place.count)} fact${place.count === 1 ? '' : 's'}</small></div>`).join('');
     return section('Memory Atlas', `
@@ -260,11 +299,12 @@ function factsPanel(state, view) {
     </article>` : '';
     const cards = active.map(fact => {
         const subjects = (fact.subjects || []).map(subject => subject.name).filter(Boolean).join(', ');
+        const known = (fact.knownBy || []).map(subject => subject.name).filter(Boolean).join(', ') || 'no one yet';
         const snapshotIndex = (view.snapshots || []).find(entry => Number(entry.seq) === Number(fact.validFrom))?.index;
         const sourceIndex = Number(fact.source?.messageIndex) >= 0 ? Number(fact.source.messageIndex) : (Number.isFinite(Number(snapshotIndex)) ? Number(snapshotIndex) : -1);
         return `<article class="wf-card wf-fact${fact.pinned ? ' is-pinned' : ''}">
             <div class="wf-card-head"><b>${esc(truncate(fact.text, 240))}</b>${pill(fact.type, 'accent')}${fact.pinned ? pill('pinned', 'title') : ''}</div>
-            <div class="wf-meta-line">${[`importance ${fact.importance}`, fact.durability, subjects, `turn ${fact.validFrom}`].filter(Boolean).map(esc).join(' · ')}</div>
+            <div class="wf-meta-line">${[`importance ${fact.importance}`, fact.durability, subjects, fact.type === 'secret' ? `known by ${known}` : '', `turn ${fact.validFrom}`].filter(Boolean).map(esc).join(' · ')}</div>
             <div class="wf-form-row">
                 <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="pin-fact" data-id="${esc(fact.id)}">${fact.pinned ? 'Unpin' : 'Pin'}</button>
                 <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="retire-fact" data-id="${esc(fact.id)}">Retire</button>
@@ -279,6 +319,7 @@ function factsPanel(state, view) {
                     <label>Subjects<input name="subjects" value="${esc(subjects)}"></label>
                     <label class="wf-form-wide">Fact<textarea name="text" rows="2" maxlength="500" required>${esc(fact.text)}</textarea></label>
                     <label class="wf-form-wide">Triggers<input name="triggers" value="${esc((fact.triggers || []).join(', '))}"></label>
+                    <label class="wf-form-wide">Known by<input name="knownBy" value="${esc((fact.knownBy || []).map(subject => subject.name).join(', '))}" placeholder="Only for secrets"></label>
                     <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Save fact</button></div>
                 </form>
             </details>
@@ -300,6 +341,7 @@ function factsPanel(state, view) {
                 <label>Subjects<input name="subjects" placeholder="Ashrith, Corvin"></label>
                 <label class="wf-form-wide">Fact<textarea name="text" rows="2" maxlength="500" placeholder="What must a later scene still honor?" required></textarea></label>
                 <label class="wf-form-wide">Triggers<input name="triggers" placeholder="bell, shrine, oath (optional)"></label>
+                <label class="wf-form-wide">Known by<input name="knownBy" placeholder="Only for secrets, e.g. Corvin"></label>
                 <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Record fact</button></div>
             </form>
         </details>
@@ -320,22 +362,38 @@ function memoryPanel(state, view) {
             const entity = w === state.hero.id ? state.hero : state.cast[w];
             return entity ? displayName(entity) : w;
         }).filter(Boolean).join(', ');
-        return `<article class="wf-card wf-memory">
+        const owner = m.ownerId ? (m.ownerId === state.hero.id ? state.hero : state.cast[m.ownerId]) : null;
+        return `<article class="wf-card wf-memory${m.pinned ? ' is-pinned' : ''}">
             <div class="wf-card-head"><b>${esc(truncate(m.text, 220))}</b>${pill(m.kind || 'fact', m.manual ? 'title' : 'accent')}</div>
-            <div class="wf-meta-line">${m.manual ? 'manual note' : (m.source === 'adoption' ? 'adoption' : `turn ${esc(m.seq)}`)}${witnesses ? ` · witness: ${esc(witnesses)}` : ''}</div>
+            <div class="wf-meta-line">${[m.pinned ? 'pinned' : '', `importance ${m.importance || 2}`, m.manual ? 'manual note' : (m.source === 'adoption' ? 'adoption' : `turn ${esc(m.seq)}`), owner ? `belongs to ${esc(displayName(owner))}` : '', witnesses ? `witness: ${esc(witnesses)}` : ''].filter(Boolean).join(' · ')}</div>
             ${quote(m.quote)}
-            <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="archive-memory" data-id="${esc(m.id)}">${m.archived ? 'Unarchive' : 'Archive'}</button>
+            <div class="wf-form-row">
+                <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="pin-memory" data-id="${esc(m.id)}">${m.pinned ? 'Unpin' : 'Pin'}</button>
+                <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="archive-memory" data-id="${esc(m.id)}">${m.archived ? 'Unarchive' : 'Archive'}</button>
+                <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="delete-memory" data-id="${esc(m.id)}">Delete</button>
+            </div>
+            <details class="wf-details"><summary>${icon('pen')} Edit note</summary>
+                <form class="wf-form wf-form--grid" data-wf-form="memory-edit">
+                    <input type="hidden" name="id" value="${esc(m.id)}">
+                    <label>Kind<input name="kind" value="${esc(m.kind || 'fact')}"></label>
+                    <label>Importance<input type="number" name="importance" value="${esc(m.importance || 2)}" min="1" max="3"></label>
+                    <label class="wf-form-wide">Note<textarea name="text" rows="2" maxlength="800" required>${esc(m.text)}</textarea></label>
+                    <label class="wf-form-wide">Triggers<input name="triggers" value="${esc((m.triggers || []).join(', '))}"></label>
+                    <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Save note</button></div>
+                </form>
+            </details>
         </article>`;
     }).join('') : empty('Nothing witnessed yet.', 'Memory records what a character actually saw, not everything that happened.');
     return `
         ${atlasPanel(state, view)}
         ${chroniclePanel(state, view)}
         ${factsPanel(state, view)}
+        ${continuityPanel(state, view)}
         <div class="wf-segmented">${filters}</div>
         ${body}
         <form class="wf-form" data-wf-form="memory">
             <textarea name="text" rows="2" placeholder="Record something the hero witnessed…" required></textarea>
-            <div class="wf-form-row"><input name="witnesses" placeholder="Witnesses (comma separated)"><button class="wf-btn" type="submit">Record</button></div>
+            <div class="wf-form-row"><input name="witnesses" placeholder="Witnesses (comma separated)"><input name="owner" placeholder="Belongs to (optional)"><button class="wf-btn" type="submit">Record</button></div>
         </form>`;
 }
 
@@ -349,7 +407,7 @@ function castPanel(state, view) {
     const card = entity => `<details class="wf-card wf-cast">
         <summary>
             ${avatarHtml(entity, { size: 'sm' })}
-            <span class="wf-cast-id"><b>${esc(displayName(entity))}</b><small>${esc([entity.designation, entity.level > 1 ? `Lv ${entity.level}` : '', entity.tier, entity.status].filter(Boolean).join(' · '))}</small></span>
+            <span class="wf-cast-id"><b${entity.color ? ` style="color: ${esc(entity.color)}"` : ''}>${esc(displayName(entity))}</b><small>${esc([entity.designation, entity.level > 1 ? `Lv ${entity.level}` : '', entity.tier, entity.status].filter(Boolean).join(' · '))}</small></span>
             ${(entity.aliases || []).length ? pill(`aka ${entity.aliases[0]}`) : ''}
         </summary>
         <div class="wf-cast-body">
@@ -358,6 +416,10 @@ function castPanel(state, view) {
             ${statGrid(entity)}
             ${(entity.conditions || []).length ? `<div class="wf-pills">${entity.conditions.map(c => pill(c, 'warn')).join('')}</div>` : ''}
             ${abilityList(entity, entity.id)}
+            ${entity.bio ? `<p class="wf-prose">${esc(entity.bio)}</p>` : ''}
+            ${entity.goal ? `<div class="wf-kv"><span>Goal</span><b>${esc(entity.goal)}</b></div>` : ''}
+            ${(entity.beats || []).length ? `<details class="wf-details"><summary>${icon('clock')} Off-screen (${(entity.beats || []).length})</summary>${(entity.beats || []).slice(-4).reverse().map(beat => `<div class="wf-meta-line">${esc([beat.day ? `day ${beat.day}` : '', beat.time, beat.location].filter(Boolean).join(' · '))}</div>${quote(beat.text)}`).join('')}</details>` : ''}
+            ${(() => { const owned = (state.memory || []).filter(memory => memory.ownerId === entity.id).slice(-3); return owned.length ? `<details class="wf-details"><summary>Memory (${owned.length})</summary>${owned.map(memory => `<div class="wf-meta-line">${esc(memory.kind)}</div>${quote(memory.text)}`).join('')}</details>` : ''; })()}
             ${entity.notes ? `<p class="wf-prose">${esc(entity.notes)}</p>` : '<p class="wf-muted">No notes.</p>'}
             <div class="wf-form-row">
                 <button class="wf-btn wf-btn--small" data-wf-action="cast-enter" data-id="${esc(entity.id)}">${(state.present || []).includes(entity.id) ? 'Leave scene' : 'Enter scene'}</button>
@@ -374,6 +436,9 @@ function castPanel(state, view) {
                     <div class="wf-form-wide"><h4 class="wf-subhead">Trackers</h4>${resourceEditor(entity, { trackers, owner: entity.id })}</div>
                     <div class="wf-form-wide"><h4 class="wf-subhead">Stats</h4>${statEditor(entity, { owner: entity.id })}</div>
                     <label class="wf-form-wide">Conditions <small>(comma separated)</small><input name="conditions" value="${esc((entity.conditions || []).join(', '))}"></label>
+                    <label class="wf-form-wide">Bio<textarea name="bio" rows="2">${esc(entity.bio)}</textarea></label>
+                    <label>Goal<input name="goal" value="${esc(entity.goal)}"></label>
+                    <label>Dialogue color<input type="color" name="color" value="${esc(entity.color || '#c9a227')}"></label>
                     <label class="wf-form-wide">Notes<textarea name="notes" rows="3">${esc(entity.notes)}</textarea></label>
                     <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save character</button></div>
                 </form>
@@ -505,6 +570,7 @@ function settingsPanel(state, view) {
     const selected = profiles.find(p => p.id === settings.directorProfileId) || profiles[0];
     const profileOptions = profiles.map(p => `<option value="${esc(p.id)}" ${selected?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('');
     const chroniclerOptions = `<option value="">Same as the director</option>${profiles.map(p => `<option value="${esc(p.id)}" ${settings.chroniclerProfileId === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}`;
+    const continuityOptions = `<option value="">Same as the director</option>${profiles.map(p => `<option value="${esc(p.id)}" ${settings.continuityProfileId === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}`;
     const context = view.context || {};
     const tokens = Number(context.tokens) || 0;
     const tokenBudget = Number(context.budget) || 700;
@@ -533,9 +599,12 @@ function settingsPanel(state, view) {
                 <label>Max ops <input type="number" name="maxOps" value="${esc(settings.maxOps ?? 14)}" min="4" max="14"></label>
                 <label>Memory cap / turn <input type="number" name="maxMemoryPerTurn" value="${esc(settings.maxMemoryPerTurn ?? 5)}" min="1" max="5"></label>
                 <label>Fact cap / turn <input type="number" name="maxFactsPerTurn" value="${esc(settings.maxFactsPerTurn ?? 2)}" min="0" max="5"></label>
+                <label class="wf-check"><input type="checkbox" name="autoLore" ${settings.autoLore !== false ? 'checked' : ''}> Read active World Info</label>
+                <label>Lore entries / turn <input type="number" name="loreLimit" value="${esc(settings.loreLimit ?? 6)}" min="0" max="8"></label>
                 <label class="wf-form-wide">Chronicler profile<select name="chroniclerProfileId">${chroniclerOptions}</select></label>
                 <label class="wf-check"><input type="checkbox" name="autoChronicler" ${settings.autoChronicler !== false ? 'checked' : ''}> Keep a scene chronicle</label>
                 <label>Chronicle every <input type="number" name="chronicleEvery" value="${esc(settings.chronicleEvery ?? 6)}" min="3" max="12"> turns</label>
+                <label class="wf-form-wide">Continuity reviewer<select name="continuityProfileId">${continuityOptions}</select></label>
                 <div class="wf-form-wide wf-form-actions"><button class="wf-btn wf-btn--primary" type="submit">Save settings</button></div>
             </form>
             <p class="wf-muted wf-small">Only free profiles are listed. The director defaults to OpenRouter Nemotron free; GLM Flash is never used.</p>
@@ -601,7 +670,7 @@ export function panelHtml(tab, state, view = {}) {
     if (!state?.active && tab !== 'settings') return startPanel(state, view);
     switch (tab) {
         case 'hero': return heroPanel(state, view);
-        case 'map': return mapPanel(state);
+        case 'map': return mapPanel(state, view);
         case 'threads': return threadsPanel(state);
         case 'memory': return memoryPanel(state, view);
         case 'cast': return castPanel(state, view);

@@ -1,6 +1,6 @@
 import { OP_LIMIT, TIERS } from './constants.js';
 import { displayName, findEntity, grantName, ensureEntity } from './entities.js';
-import { clamp, dedupeStrings, safeInt, safeStr, uid } from './util.js';
+import { clamp, dedupeStrings, nowIso, proseOnly, safeInt, safeStr, uid } from './util.js';
 import { resolveTrackerMax, syncTrackerFormulas, trackerAppliesTo, trackerCap, trackerDef, trackerDefinitions, trackerLocked } from './trackers.js';
 import { normalizeAbility } from './abilities.js';
 import { addFact, retireFact } from './facts.js';
@@ -258,6 +258,8 @@ export function applyOp(state, op, ctx = {}) {
             if (op.tier) entity.tier = safeStr(op.tier, 40);
             if (op.level !== undefined) entity.level = Math.max(1, safeInt(op.level, entity.level || 1));
             if (op.notes) entity.notes = safeStr(op.notes, 2000);
+            if (op.bio) entity.bio = safeStr(op.bio, 2000);
+            if (op.goal) entity.goal = safeStr(op.goal, 300);
             if (op.designation) entity.designation = safeStr(op.designation, 120);
             entity.lastSeq = seq;
             return { ok: true, entity, chip: { kind: 'cast', label: `Updated: ${displayName(entity)}`, detail: evidence } };
@@ -267,8 +269,39 @@ export function applyOp(state, op, ctx = {}) {
             if (!entity) return { ok: false, error: 'cast.leave: no entity' };
             state.present = state.present.filter(id => id !== entity.id);
             entity.status = safeStr(op.status || 'absent', 40);
+            entity.absentSince = Math.max(1, seq);
             entity.lastSeq = seq;
             return { ok: true, entity, chip: { kind: 'cast', label: `Left: ${displayName(entity)}`, detail: evidence } };
+        }
+        case 'cast.enter': {
+            const entity = findEntity(state, op.id || op.entity || op.name || op.designation);
+            if (!entity) return { ok: false, error: 'cast.enter: no entity' };
+            if (!state.present.includes(entity.id)) state.present.push(entity.id);
+            entity.status = 'present';
+            entity.absentSince = 0;
+            entity.lastSeq = seq;
+            return { ok: true, entity, chip: { kind: 'cast', label: `Entered: ${displayName(entity)}`, detail: evidence } };
+        }
+        case 'cast.beat': {
+            const entity = findEntity(state, op.id || op.entity || op.name || op.designation);
+            if (!entity) return { ok: false, error: 'cast.beat: no entity' };
+            const text = safeStr(op.text, 500);
+            if (!text) return { ok: false, error: 'cast.beat: text required' };
+            if (!proseOnly(text)) return { ok: false, error: 'cast.beat: game mechanics are not allowed in a story beat' };
+            if (op.goal) entity.goal = safeStr(op.goal, 300);
+            entity.beats = Array.isArray(entity.beats) ? entity.beats : [];
+            entity.beats.push({
+                id: uid('beat'),
+                text,
+                seq: Math.max(0, seq),
+                day: Math.max(0, safeInt(state.scene?.day, 1)),
+                time: safeStr(state.scene?.time, 80),
+                location: safeStr(state.scene?.location, 120),
+                at: nowIso(),
+            });
+            if (entity.beats.length > 20) entity.beats.splice(0, entity.beats.length - 20);
+            entity.lastSeq = seq;
+            return { ok: true, entity, chip: { kind: 'cast', label: `Off-screen: ${displayName(entity)}`, detail: text.slice(0, 120) } };
         }
         case 'cast.resource': {
             const entity = findEntity(state, op.id || op.entity || op.name || op.designation);
@@ -319,11 +352,16 @@ export function applyOp(state, op, ctx = {}) {
                 return { ok: false, warning: 'Duplicate memory skipped.' };
             }
             const witnesses = dedupeStrings(op.witnesses).map(w => findEntity(state, w)?.id || safeStr(w, 120)).filter(Boolean);
+            const owner = findEntity(state, op.owner);
             const memory = {
                 id: uid('mem'),
                 text,
                 kind: safeStr(op.kind || 'fact', 40),
                 witnesses: witnesses.length ? witnesses : [state.hero.id],
+                ownerId: owner?.id || '',
+                pinned: op.pinned === true,
+                importance: clamp(Number(op.importance) || 2, 1, 3),
+                triggers: dedupeStrings(op.triggers).slice(0, 8).map(trigger => safeStr(trigger, 60)),
                 quote: safeStr(op.quote || evidence, 600),
                 seq,
                 messageIndex: Number.isFinite(Number(ctx.messageIndex)) ? Math.max(0, Math.round(Number(ctx.messageIndex))) : -1,

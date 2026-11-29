@@ -102,9 +102,12 @@ export function atlasEntries(state, { filter = 'all', reveal = false, snapshots 
 }
 
 export function worldIndex(state, { reveal = false } = {}) {
-    const facts = ledgerFacts(state).filter(fact => secretVisible(fact, reveal));
+    const allFacts = ledgerFacts(state);
+    const facts = allFacts.filter(fact => secretVisible(fact, reveal));
+    const secrets = allFacts.filter(fact => fact.type === 'secret' && fact.status === 'active');
     const entities = [state.hero, ...Object.values(state.cast || {})].filter(Boolean).map(entity => {
         const related = facts.filter(fact => (fact.subjects || []).some(subject => subject.id === entity.id));
+        const knownSecrets = secrets.filter(fact => (fact.knownBy || []).some(subject => subject.id === entity.id));
         return {
             id: entity.id,
             name: displayName(entity),
@@ -113,6 +116,8 @@ export function worldIndex(state, { reveal = false } = {}) {
             present: (state.present || []).includes(entity.id),
             facts: related.slice(-4).reverse(),
             count: related.length,
+            secretsKnown: knownSecrets.length,
+            secretsUnknown: Math.max(0, secrets.length - knownSecrets.length),
         };
     }).sort((a, b) => (Number(b.present) - Number(a.present)) || a.name.localeCompare(b.name));
     const places = new Map();

@@ -90,13 +90,21 @@ test('hero panel renders the sheet and its edit form', () => {
 
 test('map, threads, memory, cast, journal and settings panels expose their controls', () => {
     const state = campaign();
+    state.lore.entries = [{ id: 'l1', title: 'The Ashen Gate', text: 'It opens at dusk.', keys: ['ashen gate'], constant: false, source: 'ReVardanis' }];
     const pins = dom(panelHtml('map', state));
     assert.ok(pins.querySelector('[data-wf-form="pin"]'));
+    assert.ok(pins.querySelector('[data-wf-action="refresh-lore"]'));
+    assert.match(pins.body.textContent, /The Ashen Gate/);
+    assert.match(pins.body.textContent, /It opens at dusk/);
     const threads = dom(panelHtml('threads', state));
     assert.ok(threads.querySelector('[data-wf-form="thread"]'));
+    state.memory.push({ id: 'm1', text: 'The bell rang once.', kind: 'fact', seq: 1, witnesses: [state.hero.id], pinned: true, triggers: ['bell'], manual: true, archived: false });
     const memory = dom(panelHtml('memory', state));
     assert.ok(memory.querySelector('[data-wf-form="memory"]'));
     assert.ok(memory.querySelector('[data-wf-action="chronicle-now"]'));
+    assert.ok(memory.querySelector('[data-wf-action="pin-memory"]'));
+    assert.ok(memory.querySelector('[data-wf-action="delete-memory"]'));
+    assert.ok(memory.querySelector('[data-wf-form="memory-edit"]'));
     const cast = dom(panelHtml('cast', state));
     assert.ok(cast.querySelector('[data-wf-form="cast"]'));
     assert.ok(cast.querySelector('[data-wf-form="merge"]'));
@@ -104,13 +112,16 @@ test('map, threads, memory, cast, journal and settings panels expose their contr
     assert.ok(journal.querySelector('[data-wf-action="adopt"]'));
     assert.ok(journal.querySelector('[data-wf-action="export"]'));
     assert.ok(journal.querySelector('[data-wf-action="retry-director"]'));
-    const settings = dom(panelHtml('settings', state, { settings: { directorProfileId: 'p1', autoDirector: true, budget: 700, maxOps: 14, maxMemoryPerTurn: 5, maxFactsPerTurn: 2 }, profiles: [{ id: 'p1', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' }] }));
+    const settings = dom(panelHtml('settings', state, { settings: { directorProfileId: 'p1', continuityProfileId: 'p1', autoDirector: true, budget: 700, maxOps: 14, maxMemoryPerTurn: 5, maxFactsPerTurn: 2 }, profiles: [{ id: 'p1', name: 'Nemotron', model: 'nvidia/nemotron-3.5-lightning:free' }] }));
     assert.ok(settings.querySelector('[data-wf-form="settings"]'));
     assert.equal(settings.querySelector('[name="directorProfileId"]').value, 'p1');
     assert.equal(settings.querySelector('[name="autoDirector"]').checked, true);
     assert.equal(settings.querySelector('[name="budget"]').value, '700');
     assert.equal(settings.querySelector('[name="maxFactsPerTurn"]')?.value, '2');
     assert.ok(settings.querySelector('[name="chroniclerProfileId"]'));
+    assert.equal(settings.querySelector('[name="continuityProfileId"]')?.value, 'p1');
+    assert.ok(settings.querySelector('[name="autoLore"]'));
+    assert.ok(settings.querySelector('[name="loreLimit"]'));
     assert.equal(settings.querySelector('[name="autoChronicler"]').checked, true);
     assert.equal(settings.querySelector('[name="chronicleEvery"]').value, '6');
     assert.ok(settings.querySelector('.wf-context'));
@@ -139,6 +150,23 @@ test('durable facts render with pin, retire and manual-add controls', () => {
     assert.equal(doc.querySelector('[data-wf-action="retire-fact"]').dataset.id, active.id);
     assert.ok(doc.querySelector('[data-wf-form="fact"]'));
     assert.equal(Array.from(doc.querySelectorAll('details')).some(item => /Retired facts/.test(item.textContent)), true);
+});
+
+test('continuity findings render with evidence and severity', () => {
+    const state = campaign();
+    state.continuity = {
+        reviewedSeq: 7,
+        at: '2026-01-01T00:00:00.000Z',
+        error: '',
+        findings: [{ id: 'f1', kind: 'knowledge', severity: 'high', summary: 'Ashrith knows the bell before he hears it.', evidence: 'The bell is below.', suggestion: 'Let him discover it.', verified: true }],
+    };
+    const doc = dom(panelHtml('memory', state, {}));
+    assert.match(doc.querySelector('.wf-continuity-card').textContent, /knows the bell/);
+    assert.match(doc.querySelector('.wf-continuity-card').textContent, /The bell is below/);
+    assert.match(doc.querySelector('.wf-continuity-card').textContent, /quote found/);
+    assert.ok(doc.querySelector('[data-wf-action="continuity-review"]'));
+    const continuity = Array.from(doc.querySelectorAll('.wf-section')).find(section => /Continuity/.test(section.querySelector('h3')?.textContent || ''));
+    assert.match(continuity.textContent, /1 high/);
 });
 
 test('the Memory Atlas filters events and gates secrets', () => {
@@ -206,6 +234,11 @@ test('hero and cast editors expose tracker and stat rows plus add controls', () 
     const state = campaign();
     const npc = ensureEntity(state, { designation: 'the warden', name: 'Corvin Vale', seq: 1 });
     npc.stats.wits = 12;
+    npc.bio = 'A warden who keeps the old road.';
+    npc.goal = 'Find the missing page.';
+    npc.color = '#c9a227';
+    npc.beats = [{ id: 'b1', text: 'Corvin rides for the archive.', seq: 4, day: 2, time: 'dusk', location: 'The shrine road' }];
+    state.memory.push({ id: 'm1', text: 'Corvin remembers the bell.', kind: 'note', witnesses: [npc.id], ownerId: npc.id, seq: 4 });
     state.present.push(npc.id);
     const hero = dom(panelHtml('hero', state));
     assert.ok(hero.querySelector('[data-wf-form="hero"] [name="res_hp"]'));
@@ -217,6 +250,11 @@ test('hero and cast editors expose tracker and stat rows plus add controls', () 
     assert.ok(cast.querySelector('[data-wf-action="remove-npc-resource"]'));
     assert.ok(cast.querySelector('[data-wf-action="remove-npc-stat"][data-key="wits"]'));
     assert.match(cast.querySelector('.wf-cast-body').textContent, /100\/100/);
+    assert.match(cast.querySelector('.wf-cast-body').textContent, /Find the missing page/);
+    assert.match(cast.querySelector('.wf-cast-body').textContent, /Corvin rides for the archive/);
+    assert.match(cast.querySelector('.wf-cast-body').textContent, /Corvin remembers the bell/);
+    assert.ok(cast.querySelector('[data-wf-form="cast-sheet"] [name="bio"]'));
+    assert.ok(cast.querySelector('[data-wf-form="cast-sheet"] [name="color"]'));
 });
 
 test('journal timeline lists snapshots and opens a turn tracker editor', () => {

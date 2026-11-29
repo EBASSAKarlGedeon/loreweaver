@@ -2,7 +2,7 @@
 // felt like, so the model can orient itself without re-reading the chat.
 // It is derived: every write lands in a turn snapshot and can be rewound.
 
-import { asArray, clamp, dedupeStrings, nowIso, safeStr, truncate, uid } from './util.js';
+import { asArray, clamp, dedupeStrings, nowIso, proseOnly, safeStr, truncate, uid } from './util.js';
 import { displayName, findEntity } from './entities.js';
 import { extractContent, parseDirectorJson } from './director.js';
 
@@ -14,13 +14,7 @@ export const CHAPTER_SCENES = 6;
 export const SCENE_SUMMARY_LIMIT = 900;
 export const CHAPTER_SUMMARY_LIMIT = 1400;
 
-// A chronicle is read back to the prose model. If the chronicler slips game
-// language into a summary, the recap would teach the narrator to do the same.
-const MECHANIC = /\b(hp|mp|xp|d20|d100|dc)\b|\b\d+\s*(hp|mp|xp|damage|coins?|gold)\b|\b(hit points?|experience points?|tracker|dice roll|ability check)\b/i;
-
-export function proseOnly(text) {
-    return !!text && !MECHANIC.test(String(text));
-}
+export { proseOnly } from './util.js';
 
 export function defaultChronicle() {
     return { scenes: [], chapters: [], lastSeq: 0, dirty: false, lastError: '', lastAt: null };

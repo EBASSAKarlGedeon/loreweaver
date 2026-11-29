@@ -44,9 +44,11 @@ test('world index links subjects to cast and groups unnamed places', () => {
     const corvin = ensureEntity(state, { name: 'Corvin Vale', seq: 9 });
     addFact(state, { type: 'character', text: 'Corvin keeps the key.', subjects: [corvin.id], evidence: 'The key.' }, { seq: 9 });
     addFact(state, { type: 'place', text: 'The shrine is barred.', subjects: ['Broken Shrine'], evidence: 'Barred.' }, { seq: 9 });
+    addFact(state, { type: 'secret', text: 'Corvin took the bell.', knownBy: [corvin.id], evidence: 'He hid it.' }, { seq: 10 });
     const index = worldIndex(state);
     const entry = index.entities.find(entity => entity.id === corvin.id);
     assert.equal(entry.count, 1);
+    assert.equal(entry.secretsKnown, 1);
     assert.equal(entry.facts[0].text, 'Corvin keeps the key.');
     assert.equal(index.places[0].name, 'Broken Shrine');
     assert.equal(index.places[0].count, 1);

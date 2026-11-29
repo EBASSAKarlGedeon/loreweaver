@@ -119,11 +119,31 @@ test('memory.add records witnesses, defaults to the hero and skips duplicates', 
     assert.equal(memory.ok, true);
     assert.deepEqual(memory.memory.witnesses, [warden.entity.id, state.hero.id]);
     assert.equal(memory.memory.quote, 'The ash-marked cannot enter.');
+    const owned = applyOp(state, { op: 'memory.add', text: 'Corvin remembers the bell.', owner: 'Corvin Vale', importance: 3, pinned: true, ...quote }, { seq: 4 });
+    assert.equal(owned.memory.ownerId, warden.entity.id);
+    assert.equal(owned.memory.importance, 3);
+    assert.equal(owned.memory.pinned, true);
     const duplicate = applyOp(state, { op: 'memory.add', text: 'the ash-marked cannot enter the shrine.', ...quote });
     assert.equal(duplicate.ok, false);
     assert.match(duplicate.warning, /Duplicate/);
     const fallback = applyOp(state, { op: 'memory.add', text: 'A bell rang once.', ...quote });
     assert.deepEqual(fallback.memory.witnesses, [state.hero.id]);
+});
+
+test('cast.beat records off-screen life with a scene anchor', () => {
+    const state = campaign();
+    state.scene.day = 4;
+    state.scene.time = 'dusk';
+    state.scene.location = 'The shrine road';
+    const met = applyOp(state, { op: 'cast.meet', designation: 'the warden', name: 'Corvin Vale', ...quote }, { seq: 2 });
+    const result = applyOp(state, { op: 'cast.beat', id: met.entity.id, text: 'Corvin leaves for the archive.', goal: 'Find the missing page.', ...quote }, { seq: 3 });
+    assert.equal(result.ok, true);
+    assert.equal(met.entity.goal, 'Find the missing page.');
+    assert.equal(met.entity.beats.length, 1);
+    assert.equal(met.entity.beats[0].day, 4);
+    assert.equal(met.entity.beats[0].time, 'dusk');
+    assert.equal(met.entity.beats[0].location, 'The shrine road');
+    assert.equal(applyOp(state, { op: 'cast.beat', id: met.entity.id, text: 'Gain 5 HP.', ...quote }).ok, false);
 });
 
 test('memory.archive hides a memory without deleting it', () => {

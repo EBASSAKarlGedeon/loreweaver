@@ -5,6 +5,8 @@ import { normalizeAbilities, normalizeAction, normalizeBoost } from './abilities
 import { normalizeCheck } from './checks.js';
 import { deathFromState, normalizeDeath } from './death.js';
 import { defaultChronicle, normalizeChronicle } from './chronicle.js';
+import { defaultContinuity, normalizeContinuity } from './continuity.js';
+import { normalizeLore } from './lore.js';
 import { defaultLedger, normalizeLedger } from './facts.js';
 
 export function createEntity({ kind = 'npc', designation = '', name = '', tier = 'Common', avatar = '', notes = '' } = {}) {
@@ -27,6 +29,11 @@ export function createEntity({ kind = 'npc', designation = '', name = '', tier =
         abilities: [],
         conditions: [],
         form: '',
+        bio: '',
+        color: '',
+        goal: '',
+        beats: [],
+        absentSince: 0,
         notes: safeStr(notes, 2000),
         avatar: safeStr(avatar, 500),
         firstSeq: 0,
@@ -49,8 +56,10 @@ export function defaultState() {
         map: { pins: [], regions: [] },
         threads: [],
         memory: [],
+        lore: { entries: [], seq: 0, at: '' },
         chronicle: defaultChronicle(),
         ledger: defaultLedger(),
+        continuity: defaultContinuity(),
         journal: [],
         proposals: [],
         seq: 0,
@@ -154,11 +163,17 @@ export function normalizeState(raw) {
     }));
     state.chronicle = normalizeChronicle(raw.chronicle);
     state.ledger = normalizeLedger(raw.ledger, state);
+    state.continuity = normalizeContinuity(raw.continuity);
+    state.lore = normalizeLore(raw.lore);
     state.memory = asArray(raw.memory).map(memory => ({
         id: safeStr(memory.id || uid('mem'), 60),
         text: safeStr(memory.text || '', 800),
         kind: safeStr(memory.kind || 'fact', 40),
         witnesses: dedupeStrings(asArray(memory.witnesses)),
+        ownerId: safeStr(memory.ownerId, 60),
+        pinned: memory.pinned === true,
+        importance: clamp(Number(memory.importance) || 2, 1, 3),
+        triggers: dedupeStrings(asArray(memory.triggers)).slice(0, 8),
         quote: safeStr(memory.quote || memory.evidence || '', 600),
         seq: Math.max(0, Math.round(Number(memory.seq) || 0)),
         messageIndex: Number.isFinite(Number(memory.messageIndex)) ? Math.max(0, Math.round(Number(memory.messageIndex))) : -1,
@@ -235,6 +250,19 @@ function normalizeEntity(raw, fallback) {
     entity.abilities = normalizeAbilities(entity.abilities);
     entity.conditions = dedupeStrings(entity.conditions).slice(0, 30);
     entity.form = safeStr(entity.form, 120);
+    entity.bio = safeStr(entity.bio, 2000);
+    entity.color = /^#[0-9a-f]{3,8}$/i.test(String(entity.color || '')) ? String(entity.color) : '';
+    entity.goal = safeStr(entity.goal, 300);
+    entity.beats = asArray(entity.beats).slice(-20).map(beat => ({
+        id: safeStr(beat.id || uid('beat'), 60),
+        text: safeStr(beat.text || '', 500),
+        seq: Math.max(0, Math.round(Number(beat.seq) || 0)),
+        day: Math.max(0, Math.round(Number(beat.day) || 0)),
+        time: safeStr(beat.time, 80),
+        location: safeStr(beat.location, 120),
+        at: safeStr(beat.at || nowIso(), 40),
+    })).filter(beat => beat.text);
+    entity.absentSince = Math.max(0, Math.round(Number(entity.absentSince) || 0));
     entity.notes = safeStr(entity.notes, 2000);
     entity.avatar = safeStr(entity.avatar, 500);
     entity.firstSeq = Math.max(0, Math.round(Number(entity.firstSeq) || 0));

@@ -28,17 +28,21 @@ Allowed ops (use only these):
 - {"op":"cast.resource","id":"","key":"hp","delta":-3,"evidence":""} or {"op":"cast.resource","id":"","key":"hp","set":10,"evidence":""}
 - {"op":"cast.stat","id":"","key":"wits","delta":1,"evidence":""}
 - {"op":"cast.leave","id":"","status":"absent","evidence":""}
+- {"op":"cast.enter","id":"","evidence":""}
+- {"op":"cast.beat","id":"","text":"","goal":"","evidence":""}
 - {"op":"thread.open","title":"","kind":"quest|threat|mystery|bond|debt","evidence":""}
 - {"op":"thread.resolve","id":"","evidence":""}
-- {"op":"memory.add","text":"","kind":"fact|bond|debt|secret|place|loss","witnesses":[""],"quote":"","evidence":""}
+- {"op":"memory.add","text":"","kind":"fact|bond|debt|secret|place|loss","importance":2,"witnesses":[""],"owner":"","quote":"","evidence":""}
 - {"op":"memory.archive","id":"","evidence":""}
-- {"op":"fact.add","type":"world|character|relationship|place|item|faction|event|secret","text":"","importance":3,"durability":"permanent|long|scene","subjects":[""],"triggers":[""],"supersedes":"","evidence":""}
+- {"op":"fact.add","type":"world|character|relationship|place|item|faction|event|secret","text":"","importance":3,"durability":"permanent|long|scene","subjects":[""],"triggers":[""],"knownBy":[""],"supersedes":"","evidence":""}
 - {"op":"fact.retire","id":"","reason":"","evidence":""}
 - {"op":"map.pin","name":"","x":50,"y":50,"region":"","status":"known","notes":"","evidence":""}
 - {"op":"map.move","id":"","x":50,"y":50,"evidence":""}
 
 Hard rules:
 - Record only what is established in the transcript. Do not invent names, places, stats, or relationships.
+- A secret fact lists in knownBy only the people who actually learned it in this transcript. Omit knownBy for public facts.
+- A cast.beat records only an off-screen action that the prose already states; never invent one. A goal is a current intention, not a completed event.
 - Never rename a character because a title was used. Titles are separate from names.
 - In a ritual world (world.ritualRequired), a monster's true name requires "ritual": true and evidence of the naming act. Otherwise leave it unnamed and use its designation.
 - If a name already belongs to someone else, do not silently reuse it.
@@ -49,7 +53,7 @@ Hard rules:
 - Prefer fewer, stronger ops. Maximum ${OP_LIMIT} ops.
 - Keep every string under 400 characters. Keep the summary under 400 characters.
 - The summary is continuity data, not prose. Do not put HP/MP, stamina, levels, exp, coins, tracker names, or any other game terms in it. Describe the fictional change.
-- Durable facts are truths a later scene must still honor: a promise, a secret, a place's rule, a relationship, an item's owner. Add at most two when the turn establishes one; do not restate sheet values, trackers, or what merely happened. To replace an active fact, put its id in supersedes. Retire a fact only when the fiction ends it. Never put game terms or numbers in a fact.
+- A memory.note is something a witness saw; importance 1 is passing, 3 is defining. Pin only a commitment the prose must not lose. Durable facts are truths a later scene must still honor: a promise, a secret, a place's rule, a relationship, an item's owner. Add at most two when the turn establishes one; do not restate sheet values, trackers, or what merely happened. To replace an active fact, put its id in supersedes. Retire a fact only when the fiction ends it. Never put game terms or numbers in a fact.
 - If nothing changed, return {"scene":{},"ops":[],"summary":""}.
 `;
 

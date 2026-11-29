@@ -10,10 +10,11 @@ npm run test:wayfarer
 npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet
 ```
 
-Expected: 116 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
+Expected: 186 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
 tracker definitions and opt-outs, op application and evidence gates, timeline snapshots and restore, director
-parsing/validation/repair, prompt budgeting/thread pressure, adoption, generation event index resolution, and
-UI escaping/panel/form presence.
+parsing/validation/repair, prompt budgeting/thread pressure, local checks and death, facts and supersession,
+chronicle, continuity, lorebook activation, Memory Atlas projection, adoption, generation event index
+resolution, and UI escaping/panel/form presence.
 
 ## Browser setup
 
@@ -55,7 +56,7 @@ UI escaping/panel/form presence.
 
 - A director op without a quote must be rejected.
 - More than 14 ops must be capped.
-- More than 5 memories in one turn must be capped.
+- More than 5 memories in one turn must be capped; more than 2 durable facts must be capped.
 - Resource values must never go below 0 or above their maximum.
 
 ### Trackers
@@ -94,6 +95,37 @@ UI escaping/panel/form presence.
   next turn rather than issuing a long burst of director calls.
 - In a chat with no snapshots, edit a message and verify the fallback rebuild path reports a dirty timeline
   instead of pretending to be exact.
+
+### Facts, Chronicle and Atlas
+
+- In Memory -> Durable facts, add a secret and name who knows it; verify the known-by line appears only for
+  secrets and the World Index counts it as known for that character.
+- Supersede a fact through the director or edit it manually; verify the old fact moves to Retired with a
+  valid-to turn and the new fact keeps its source quote.
+- Set a fact to `This scene`, advance more than eight turns, and verify it expires rather than leaking forward.
+- Reach the Chronicler interval; verify a scene card appears with its turn range and that a chapter forms after
+  six scenes. Verify the card carries no stat names or numbers.
+- Open Memory -> Memory Atlas; filter scenes/facts/memories/threads, use a source jump, and verify secret facts
+  stay hidden until **Reveal secrets** is on.
+- Press **Review continuity**; verify findings show severity, a verified evidence quote and a suggestion, and
+  that nothing in the prose or sheet changes.
+
+### Lorebook
+
+- With an always-on World Info entry active, complete a turn and verify the World tab lists it and the director
+  digest includes it.
+- With a keyword entry, complete a turn that does not mention its key; verify it is absent, then use the key in
+  the next turn and verify it activates. Press **Refresh from World Info** and verify the list updates.
+- Set Lore entries / turn to 0; verify no lore is fed. Restore it to 6.
+
+### Checks and death
+
+- Roll a check from the composer, send the action, and verify the assistant narrates the outcome without naming
+  the die, DC or stat. Verify the check receipt shows the exact roll and the ability bonus applies only to its
+  own stat.
+- Spend a tracker on a check; verify the tracker decreases once and the life bar cannot be spent.
+- Drive the life tracker to zero; verify the composer locks, the HUD/Journal show the ending, and no extra chat
+  message appears. Rewind the lethal turn; verify death clears and the composer unlocks.
 
 ### Thread pressure
 
@@ -142,7 +174,9 @@ UI escaping/panel/form presence.
 | 375x800 | dark | 345 px sheet, no horizontal scroll, 44 px tap targets |
 | 375x800 | light | labels hidden, icons readable, form controls full width |
 
-The 22 review files are in `docs/wayfarer/reviews/`; see `README.md` for the inventory.
+The 22 baseline and seven Wave 1 review files are in `docs/wayfarer/reviews/`; see `README.md` for the
+inventory. The memory/lore/resolution panels need a fresh capture pass before they can claim full visual
+coverage.
 
 ## Performance checks
 

@@ -56,6 +56,18 @@ test('buildInjection includes scene, hero, present, threads, memory and ritual r
     assert.equal(tokens, Math.ceil(text.length / 4));
 });
 
+test('buildInjection carries off-screen goals and the last known beat', () => {
+    const state = populated();
+    const warden = Object.values(state.cast)[0];
+    applyOp(state, { op: 'cast.leave', id: warden.id, evidence: 'he left' }, { seq: 4 });
+    applyOp(state, { op: 'cast.beat', id: warden.id, text: 'Corvin rides for the archive.', goal: 'Find the missing page.', evidence: 'rides for the archive' }, { seq: 5 });
+    const { text } = buildInjection(state);
+    assert.match(text, /ELSEWHERE/);
+    assert.match(text, /Corvin Vale/);
+    assert.match(text, /Find the missing page/);
+    assert.match(text, /rides for the archive/);
+});
+
 test('buildInjection keeps the smallest budget bounded and reports omissions', () => {
     const state = populated();
     const { text, omitted } = buildInjection(state, { budget: 1 });

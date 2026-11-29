@@ -39,6 +39,13 @@ public/scripts/extensions/wayfarer/
     timeline.js         per-message state snapshots, restore, trim, rewind
     director.js         prompt contract, JSON parsing, validation, strict repair path
     adopt.js            raw-transcript adoption prompt and apply path
+    checks.js           local d20/d100 referee, DC bands, crits, spend, pending injection
+    death.js            life-tracker death record, ending prompt and composer lock
+    facts.js            durable Fact Ledger, evidence, supersession, secret knowledge
+    chronicle.js        scene/chapter roll-up on a separate Chronicler profile
+    continuity.js       manual continuity findings and quote verification
+    atlas.js            Memory Atlas projection and World Index links
+    lore.js             active World Info retrieval, keyword/selective/chance gates and caps
     ui/
       dock.js           eight-tab shell
       header.js         HUD markup and controls
@@ -59,7 +66,8 @@ schema, active, startedAt, title,
 world { name, template, ritualRequired, notes, trackers [definition] },
 hero (entity), cast { id: entity }, present [id],
 scene { location, region, time, day, weather, situation },
-map { pins, regions }, threads, memory, journal, proposals,
+map { pins, regions }, threads, memory, lore { entries }, ledger { facts },
+chronicle { scenes, chapters }, continuity { findings }, journal, proposals,
 seq, lastMessageIndex, timelineDirty, director { ... }, adoption
 ```
 
@@ -90,16 +98,18 @@ snapshots fall back to the bounded transcript rebuild.
 2. `scheduleTurn` checks the campaign and the auto-director setting, then debounces for 650 ms.
 3. `runTurn` skips user/system messages, serializes against the current busy flag, and guards against a chat
    switch by comparing the captured state object with the live state after the network call.
-4. `runDirector` builds a bounded state digest and transcript window and sends **one** request to the selected
-   free Connection Manager profile.
-5. Valid JSON is normalized and clamped. Invalid JSON gets exactly one strict repair request. A second
+4. `refreshLore` reads the active World Info through Loreweaver's loader, activates eligible entries against
+   the recent prose and scene, and caches the bounded result in state.
+5. `runDirector` builds a bounded state digest, active lore and transcript window and sends **one** request to
+   the selected free Connection Manager profile.
+6. Valid JSON is normalized and clamped. Invalid JSON gets exactly one strict repair request. A second
    failure is reported to the Journal and leaves the old state untouched.
-6. A successful `scene` becomes a `scene.set` op, followed by the validated ops. Every op passes the evidence
+7. A successful `scene` becomes a `scene.set` op, followed by the validated ops. Every op passes the evidence
    gate unless it came from adoption or a manual control.
-7. `applyOps` enforces the op limit, duplicate fingerprints, the per-turn memory cap, tracker locks and caps,
+8. `applyOps` enforces the op limit, duplicate fingerprints, the per-turn memory cap, tracker locks and caps,
    and then records chips, proposals, errors, and warnings. XP can cross a level threshold and carry the
    remainder.
-8. State is saved to metadata; the receipt and snapshot are attached to the message; the Journal gets a new
+9. State is saved to metadata; the receipt and snapshot are attached to the message; the Journal gets a new
    entry. A failure stores its error receipt and snapshot too, so the turn can be retried.
 
 A chat switch during the network call discards the result. Editing or deleting a bookkept message restores the
@@ -117,7 +127,8 @@ The model must return one JSON object:
 
 Supported operations: `scene.set`, `hero.resource`, `hero.tier`, `hero.level`, `hero.xp`, `hero.stat`,
 `hero.ability`, `hero.condition`, `name.grant`, `cast.meet`, `cast.update`, `cast.resource`, `cast.stat`,
-`cast.leave`, `thread.open`, `thread.resolve`, `memory.add`, `memory.archive`, `map.pin`, `map.move`.
+`cast.leave`, `cast.enter`, `cast.beat`, `thread.open`, `thread.resolve`, `memory.add`, `memory.archive`,
+`fact.add`, `fact.update`, `fact.retire`, `map.pin`, `map.move`.
 `cast.resource` and `cast.stat` resolve a person by id, name, alias, or designation; receipts carry the owner's
 name so an NPC change cannot be mistaken for the hero's.
 
@@ -131,6 +142,35 @@ Entities have a stable `id`, a `designation` used before a name is earned, an op
 `titles`, and a `names` history. `findEntity` resolves by id, name, designation, or alias. Grants that
 collide with another entity create a merge proposal instead of overwriting. In a ritual world a named
 monster becomes a pending proposal until an explicit ritual grant passes.
+
+## Memory layers
+
+`state` is the only authority. The other layers are derived and replayable:
+
+- `state.chronicle` holds prose scene cards and chapter groups produced by the Chronicler. A scene records its
+  source message range; a chapter groups scenes. `buildInjection` prefers the current scene and sheet over the
+  recap, and caps the recap at 1,500 characters.
+- `state.ledger.facts` holds durable facts. Each fact has a type, importance, durability, subjects, triggers,
+  source quote, valid-from/valid-to, and optional `supersededBy`. Only active facts are injected; pinned and
+  important facts sort first. A secret also has `knownBy` subject IDs.
+- `state.memory` holds witnessed moments. It is intentionally smaller: text, witnesses, optional owner,
+  importance 1–3, pinned flag, triggers, source and archive flag. Pinned memories lead the injection window.
+- `state.lore` is a per-turn cache of active World Info entries, not a source of truth.
+
+The **Memory Atlas** (`atlas.js`) projects all layers onto one event list with source message indices and a
+World Index that links cast to known/unknown secrets. Continuity review is a manual diagnostic pass: findings
+are stored with a verified evidence quote and never auto-applied.
+
+## Checks and endings
+
+`rollCheck` is local and deterministic after the player rolls: d20 or d100, a DC band, the effective stat, an
+optional tracker spend, and critical/fumble bands. The result becomes `state.pendingCheck` and is injected as
+fiction-facing direction, not as a number the model must narrate. Active abilities add a one-shot bonus only to
+their own stat.
+
+`deathFromState` watches the tracker whose definition has `role: 'life'`. At zero it creates `state.death`, locks
+the composer, and renders the ending from its own prose call into the HUD/Journal. The ending is never inserted
+as a synthetic chat message. Rewinding the lethal turn clears death and removes the lock.
 
 ## UI
 
@@ -152,7 +192,8 @@ monster becomes a pending proposal until an explicit ritual grant passes.
 - `reasoning_effort: 'none'` is sent at the top level because the Nemotron server transport ignores a nested
   `reasoning` object and would otherwise spend the output budget on reasoning.
 - `setExtensionPrompt(PROMPT_KEY, text, 1, 4, false)` installs the bounded injection at chat depth 4.
-- The injection carries the exact hero sheet, present-NPC vitals, and a priority-20 `NARRATION` contract. The
+- The injection carries the exact hero sheet, present-NPC vitals, active lore, off-screen cast, Chronicle,
+  facts and a priority-20 `NARRATION` contract. The
   main model must not name or quantify HP, MP, stamina, levels, XP, coins, tiers, checks, rolls, trackers, or
   status headers. Exact values stay in the prompt because they are authoritative; the contract keeps them out
   of the prose.

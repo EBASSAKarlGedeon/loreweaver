@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, PROMPT_KEY } from './src/constants.js';
 import { createCampaign, createEntity, normalizeState } from './src/schema.js';
 import { applyOps } from './src/ops.js';
 import { buildInjection } from './src/snapshot.js';
-import { extractContent, runDirector, summarizeOps } from './src/director.js';
+import { extractContent, recentTranscript, runDirector, summarizeOps } from './src/director.js';
 import { runAdoption } from './src/adopt.js';
 import { findEntity, grantName, mergeEntities } from './src/entities.js';
 import { addEntityTracker, removeTrackerDefinition, saveTrackerDefinition, seedEntityTrackers, syncTrackerFormulas, trackerAppliesTo, trackerDef } from './src/trackers.js';
@@ -16,11 +16,14 @@ import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } f
 import { buildDeathMessages, deathFromState } from './src/death.js';
 import { applyChronicle, chapterReady, chroniclerDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
 import { addFact, expireFacts, pinFact, retireFact, updateFact } from './src/facts.js';
+import { applyContinuity, markContinuityError, runContinuity } from './src/continuity.js';
+import { selectLore } from './src/lore.js';
 import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
 import { echoHtml, endingHtml } from './src/ui/components.js';
-import { debounce, safeStr, safeInt, clamp, uid, resolveAssistantIndex, truncate } from './src/util.js';
+import { debounce, nowIso, safeStr, safeInt, clamp, uid, resolveAssistantIndex, truncate } from './src/util.js';
+import { getSortedEntries } from '../../world-info.js';
 
 const LOG = '[wayfarer]';
 const STATE_KEY = 'wayfarer';
@@ -35,6 +38,8 @@ let view = {
     memoryFilter: 'all',
     atlasFilter: 'all',
     atlasReveal: false,
+    continuityBusy: false,
+    loreBusy: false,
     castQuery: '',
     snapshotIndex: -1,
     adoption: null,
@@ -63,11 +68,11 @@ function profiles() {
 
 function resolveProfileId(job = 'director') {
     const list = profiles();
-    if (job === 'chronicler') {
-        const chosen = list.find(p => p.id === settings.chroniclerProfileId);
+    if (job === 'chronicler' || job === 'continuity') {
+        const chosen = list.find(p => p.id === (job === 'continuity' ? settings.continuityProfileId : settings.chroniclerProfileId));
         if (chosen) return chosen.id;
-        // The chronicler is opt-in. Until a separate profile is chosen, it
-        // borrows the director's connection rather than silently disabling.
+        // These jobs are opt-in. Until a separate profile is chosen, they
+        // borrow the director's connection rather than silently disabling.
         return resolveProfileId('director');
     }
     const selected = list.find(p => p.id === settings.directorProfileId);
@@ -108,6 +113,8 @@ function loadSettings() {
     settings.checkDc = clamp(settings.checkDc, 0, 100);
     settings.chronicleEvery = clamp(Number(settings.chronicleEvery) || 6, 3, 12);
     settings.autoChronicler = settings.autoChronicler !== false;
+    settings.autoLore = settings.autoLore !== false;
+    settings.loreLimit = clamp(Number(settings.loreLimit) || 6, 0, 8);
     if (!resolveProfileId('director')) {
         view.error = 'No free connection profile is available. Add one in Connection Manager.';
     }
@@ -601,6 +608,80 @@ async function chronicleNow() {
     }
 }
 
+async function reviewContinuity() {
+    if (!state.active || view.busy || view.continuityBusy) return;
+    const profileId = resolveProfileId('continuity');
+    if (!profileId) {
+        toast('No free profile is available for the continuity reviewer.', 'warn');
+        return;
+    }
+    const runState = state;
+    const index = lastAssistantIndex();
+    if (index < 0) {
+        toast('There is no completed turn to review yet.', 'warn');
+        return;
+    }
+    view.busy = true;
+    view.continuityBusy = true;
+    render();
+    try {
+        const chat = ctx().chat || [];
+        const result = await runContinuity({ transport, profileId, state, chat, messageIndex: index });
+        if (state !== runState) return;
+        applyContinuity(state, result.findings, { seq: state.seq, transcript: recentTranscript(chat, index, 12) });
+        saveState();
+        toast(result.findings.length ? 'Continuity review found ' + result.findings.length + ' issue' + (result.findings.length === 1 ? '.' : 's.') : 'No continuity problems found.');
+    } catch (error) {
+        if (state === runState) {
+            markContinuityError(state, error?.message || 'The continuity reviewer failed.');
+            saveState();
+            toast(error?.message || 'The continuity reviewer failed.', 'warn');
+        }
+    } finally {
+        view.busy = false;
+        view.continuityBusy = false;
+        render();
+    }
+}
+
+async function refreshLore(runState = state, index = lastAssistantIndex(), force = false) {
+    if (!runState.active || (!force && settings.autoLore === false)) return false;
+    try {
+        const entries = await getSortedEntries();
+        if (runState !== state) return false;
+        const transcript = recentTranscript(ctx().chat || [], index, 6);
+        runState.lore = {
+            entries: selectLore(runState, entries, { transcript, limit: settings.loreLimit, seq: runState.seq }),
+            seq: runState.seq,
+            at: nowIso(),
+        };
+        return true;
+    } catch (error) {
+        console.warn(LOG, 'lorebook retrieval failed', error);
+        return false;
+    }
+}
+
+async function refreshLoreNow() {
+    if (!state.active || view.loreBusy || view.busy) return;
+    const runState = state;
+    view.loreBusy = true;
+    render();
+    try {
+        const ok = await refreshLore(runState, lastAssistantIndex(), true);
+        if (state !== runState) return;
+        if (ok) {
+            saveState();
+            toast('Lore refreshed: ' + (state.lore.entries.length || 'no') + ' entr' + (state.lore.entries.length === 1 ? 'y' : 'ies') + '.');
+        } else {
+            toast('The lorebook could not be read.', 'warn');
+        }
+    } finally {
+        view.loreBusy = false;
+        render();
+    }
+}
+
 async function runTurn(index, expectedState = state) {
     if (expectedState !== state || !state.active || state.death || view.busy) return;
     const runState = state;
@@ -620,6 +701,8 @@ async function runTurn(index, expectedState = state) {
         render();
         return;
     }
+    await refreshLore(state, index);
+    if (state !== runState || !state.active) return;
     const pending = consumePendingTurn(index);
 
     view.busy = true;
@@ -997,6 +1080,9 @@ function handleForm(form) {
             entity.level = Math.max(1, safeInt(data.level, entity.level || 1));
             entity.status = safeStr(data.status || entity.status, 40);
             entity.avatar = safeStr(data.avatar, 500);
+            entity.bio = safeStr(data.bio, 2000);
+            entity.goal = safeStr(data.goal, 300);
+            entity.color = /^#[0-9a-f]{3,8}$/i.test(String(data.color || '')) ? String(data.color) : '';
             entity.notes = safeStr(data.notes, 2000);
             entity.conditions = safeStr(data.conditions, 500).split(',').map(x => x.trim()).filter(Boolean);
             for (const row of form.querySelectorAll('[data-res]')) {
@@ -1239,6 +1325,7 @@ function handleForm(form) {
                 durability: safeStr(data.durability || 'long', 40),
                 subjects: safeStr(data.subjects, 500).split(',').map(x => x.trim()).filter(Boolean),
                 triggers: safeStr(data.triggers, 500).split(',').map(x => x.trim()).filter(Boolean),
+                knownBy: safeStr(data.knownBy, 500).split(',').map(x => x.trim()).filter(Boolean),
             }, { seq: state.seq, source: 'manual', manual: true });
             if (!result.ok) toast(result.error || result.warning || 'Fact not recorded.', 'danger');
             else {
@@ -1256,6 +1343,7 @@ function handleForm(form) {
                 durability: safeStr(data.durability || 'long', 40),
                 subjects: safeStr(data.subjects, 500).split(',').map(x => x.trim()).filter(Boolean),
                 triggers: safeStr(data.triggers, 500).split(',').map(x => x.trim()).filter(Boolean),
+                knownBy: safeStr(data.knownBy, 500).split(',').map(x => x.trim()).filter(Boolean),
             });
             if (!result.ok) toast(result.error || 'Fact not saved.', 'danger');
             else {
@@ -1275,13 +1363,26 @@ function handleForm(form) {
                 text,
                 kind: 'note',
                 witnesses: witnesses.length ? witnesses : [state.hero.id],
+                ownerId: findEntity(state, data.owner)?.id || '',
                 quote: '',
                 seq: state.seq,
                 messageIndex: state.lastMessageIndex,
                 source: 'manual',
                 manual: true,
+                importance: 2,
                 archived: false,
             });
+            saveState();
+            render();
+            break;
+        }
+        case 'memory-edit': {
+            const memory = state.memory.find(m => m.id === safeStr(data.id, 80));
+            if (!memory) break;
+            memory.text = safeStr(data.text, 800) || memory.text;
+            memory.kind = safeStr(data.kind || memory.kind, 40);
+            memory.importance = clamp(Number(data.importance) || memory.importance || 2, 1, 3);
+            memory.triggers = safeStr(data.triggers, 500).split(',').map(x => x.trim()).filter(Boolean).slice(0, 8);
             saveState();
             render();
             break;
@@ -1361,8 +1462,11 @@ function handleForm(form) {
         case 'settings': {
             settings.directorProfileId = safeStr(data.directorProfileId, 80) || settings.directorProfileId;
             settings.chroniclerProfileId = safeStr(data.chroniclerProfileId, 80);
+            settings.continuityProfileId = safeStr(data.continuityProfileId, 80);
             settings.autoChronicler = data.autoChronicler === 'on';
             settings.chronicleEvery = clamp(data.chronicleEvery, 3, 12);
+            settings.autoLore = data.autoLore === 'on';
+            settings.loreLimit = clamp(data.loreLimit, 0, 8);
             settings.autoDirector = data.autoDirector === 'on';
             settings.strict = data.strict === 'on';
             settings.showEchoes = data.showEchoes === 'on';
@@ -1471,6 +1575,24 @@ function handleAction(action, target) {
             }
             break;
         }
+        case 'pin-memory': {
+            const memory = state.memory.find(m => m.id === target.dataset.id);
+            if (memory) {
+                memory.pinned = !memory.pinned;
+                saveState();
+                render();
+            }
+            break;
+        }
+        case 'delete-memory': {
+            const memory = state.memory.find(m => m.id === target.dataset.id);
+            if (memory && confirm('Delete this memory? The prose and timeline are not affected.')) {
+                state.memory = state.memory.filter(m => m.id !== memory.id);
+                saveState();
+                render();
+            }
+            break;
+        }
         case 'pin-fact': {
             const result = pinFact(state, target.dataset.id);
             if (result.ok) {
@@ -1494,6 +1616,7 @@ function handleAction(action, target) {
                 const isPresent = state.present.includes(entity.id);
                 state.present = isPresent ? state.present.filter(id => id !== entity.id) : [...state.present, entity.id];
                 entity.status = isPresent ? 'absent' : 'present';
+                entity.absentSince = isPresent ? Math.max(1, state.seq || 1) : 0;
                 saveState();
                 render();
             }
@@ -1627,6 +1750,12 @@ function handleAction(action, target) {
             break;
         case 'chronicle-now':
             chronicleNow();
+            break;
+        case 'continuity-review':
+            reviewContinuity();
+            break;
+        case 'refresh-lore':
+            refreshLoreNow();
             break;
         case 'retry-director': {
             // A failed pass leaves lastMessageIndex on the previous successful

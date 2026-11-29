@@ -105,12 +105,12 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
 <header class="wf-gap-head">
 <p class="eyebrow">Wayfarer · parity audit</p>
 <h1>RPG-Engine parity map</h1>
-<p class="dek">A selectable map of the current RPG-Engine against Wayfarer. SillyTavern basics are excluded. Six Wave 1 rows are now done; the rest are the backlog. Tick the rows worth building; the IDs are the brief.</p>
+<p class="dek">A selectable map of the current RPG-Engine against Wayfarer. SillyTavern basics are excluded. Eighteen rows are done in Wayfarer's own idiom; the rest are the backlog. Tick the rows worth building; the IDs are the brief.</p>
 <div class="stats" id="stats">
 <span class="stat"><b>28</b> features</span>
-<span class="stat"><b>6</b> done</span>
-<span class="stat"><b>10</b> missing</span>
-<span class="stat"><b>12</b> partial</span>
+<span class="stat"><b>18</b> done</span>
+<span class="stat"><b>4</b> missing</span>
+<span class="stat"><b>6</b> partial</span>
 <span class="stat"><b>7</b> backend</span>
 <span class="stat"><b>4</b> frontend</span>
 <span class="stat"><b>11</b> both</span>
@@ -151,20 +151,20 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="T02" data-cat="Trackers" data-layer="Backend" data-status="Missing">
+<tr data-id="T02" data-cat="Trackers" data-layer="Backend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T02" aria-label="Pick Tracker formulas + semantic roles"></td>
   <td class="id"><label for="pick-T02"><code>T02</code></label></td>
   <td class="feature">
     <div class="name">Tracker formulas + semantic roles</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Numeric values are clamped; there is no formula parser and no link between a tracker and a system.</dd></div>
-      <div><dt>Adds</dt><dd>Safe formulas (for example level*20+80), derived caps, and life/level/exp/location/quest/day/time bindings.</dd></div>
+      <div><dt>Now</dt><dd>A sandboxed arithmetic parser reads level, XP, day, sequence, stats, other tracker keys and helper functions. Definitions carry start/max formulas, a life role, and hero/npc/both scope. Formulas recompute on level, XP, day and stat changes.</dd></div>
+      <div><dt>Open</dt><dd>Quest and location bindings stay first-class scene fields rather than duplicate trackers.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
 <tr data-id="T03" data-cat="Trackers" data-layer="Both" data-status="Done">
@@ -231,52 +231,52 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="T07" data-cat="Trackers" data-layer="Both" data-status="Partial">
+<tr data-id="T07" data-cat="Trackers" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-T07" aria-label="Pick Actions &amp; abilities"></td>
   <td class="id"><label for="pick-T07"><code>T07</code></label></td>
   <td class="feature">
     <div class="name">Actions &amp; abilities</div>
     <div class="cat">Trackers &amp; sheets</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>abilities is a list of labels. The director can add one, but it has no mechanical effect.</dd></div>
-      <div><dt>Adds</dt><dd>Passive/active stat deltas, effective stats, GM award cards, auto-invoke from the player text, generated offers.</dd></div>
+      <div><dt>Now</dt><dd>Passive abilities alter effective stats without mutating the sheet. Active abilities pay a tracker cost and grant a one-shot bonus; player text invokes them longest-name-first. Failed invocations become error chips, never silent bonuses.</dd></div>
+      <div><dt>Open</dt><dd>Generated ability offers stay with the director's cast/ability ops; there is no separate offer generator.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="R01" data-cat="Resolution" data-layer="Both" data-status="Missing">
+<tr data-id="R01" data-cat="Resolution" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-R01" aria-label="Pick Skill checks + referee"></td>
   <td class="id"><label for="pick-R01"><code>R01</code></label></td>
   <td class="feature">
     <div class="name">Skill checks + referee</div>
     <div class="cat">Resolution &amp; story rails</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Wayfarer deliberately has no pre-call referee; the model narrates outcomes without a check.</dd></div>
-      <div><dt>Adds</dt><dd>Referee call, DC bands, configurable die, crits, stat modifiers, dice pip, optional tracker inclusion.</dd></div>
+      <div><dt>Now</dt><dd>A local d20/d100 referee rolls before send, applies the effective stat and optional tracker spend, and injects a fiction-only outcome. DC bands, criticals and fumbles are deterministic; the composer rolls, not the model.</dd></div>
+      <div><dt>Open</dt><dd>No pre-call LLM referee; the check is local so it cannot be narrated away.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="R02" data-cat="Resolution" data-layer="Both" data-status="Missing">
+<tr data-id="R02" data-cat="Resolution" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-R02" aria-label="Pick Death &amp; game over"></td>
   <td class="id"><label for="pick-R02"><code>R02</code></label></td>
   <td class="feature">
     <div class="name">Death &amp; game over</div>
     <div class="cat">Resolution &amp; story rails</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>HP clamps at zero, but there is no death state, death scene, badge or composer lock.</dd></div>
-      <div><dt>Adds</dt><dd>Life tracker transition, death scene call, game-over badge, composer lock, and revive on rewind.</dd></div>
+      <div><dt>Now</dt><dd>The life tracker trips a game-over state, a dedicated ending overlay and Journal card, and a composer lock. The ending is prose in its own surface, never a synthetic chat message. Rewind clears death and unlocks the composer.</dd></div>
+      <div><dt>Open</dt><dd>No separate revive scene; rewinding the lethal turn is the revive path.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
 <tr data-id="R03" data-cat="Resolution" data-layer="Backend" data-status="Partial">
@@ -327,100 +327,100 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge missing">Missing</span></td>
   <td class="size"><span class="badge size">S</span></td>
 </tr>
-<tr data-id="M01" data-cat="Memory" data-layer="Backend" data-status="Missing">
+<tr data-id="M01" data-cat="Memory" data-layer="Backend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-M01" aria-label="Pick Layered narrative history"></td>
   <td class="id"><label for="pick-M01"><code>M01</code></label></td>
   <td class="feature">
     <div class="name">Layered narrative history</div>
     <div class="cat">Memory &amp; NPCs</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>The director sees a bounded recent transcript plus per-turn memories. Nothing compresses older story.</dd></div>
-      <div><dt>Adds</dt><dd>Delta summary layers, always-fed narrative history, token budget, and rewind when past text changes.</dd></div>
+      <div><dt>Now</dt><dd>Authoritative state feeds a derived Chronicle (scene cards, then chapters), a durable Fact Ledger and a bounded memory window. The Chronicler runs every six turns on its own profile and retries a dirty slice. Rewind rebuilds from the nearest snapshot.</dd></div>
+      <div><dt>Open</dt><dd>Chronicle and facts are deliberately separate authorities; there is no second state ledger.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="M02" data-cat="Memory" data-layer="Backend" data-status="Partial">
+<tr data-id="M02" data-cat="Memory" data-layer="Backend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-M02" aria-label="Pick Memory cadence + importance"></td>
   <td class="id"><label for="pick-M02"><code>M02</code></label></td>
   <td class="feature">
     <div class="name">Memory cadence + importance</div>
     <div class="cat">Memory &amp; NPCs</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Up to five memories are written per turn; there is no roll-up cadence, importance rating, or owner gate.</dd></div>
-      <div><dt>Adds</dt><dd>Every-N-turn roll-up, importance 1-3, pinned verbatim commitments, owner/trigger-gated feeding.</dd></div>
+      <div><dt>Now</dt><dd>Memories carry importance 1–3, a pinned flag, owner, triggers and archive. Durable facts carry their own importance and durability, and are the roll-up for commitments. The Chronicler rolls scenes up every six turns; pinned memories feed first.</dd></div>
+      <div><dt>Open</dt><dd>No per-turn LLM summarizer; facts and the Chronicle are the durable layers.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="M03" data-cat="Memory" data-layer="Frontend" data-status="Partial">
+<tr data-id="M03" data-cat="Memory" data-layer="Frontend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-M03" aria-label="Pick Manual memory controls"></td>
   <td class="id"><label for="pick-M03"><code>M03</code></label></td>
   <td class="feature">
     <div class="name">Manual memory controls</div>
     <div class="cat">Memory &amp; NPCs</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>The Memory panel can record a witnessed note and archive/unarchive it; witness labels are supported.</dd></div>
-      <div><dt>Adds</dt><dd>Edit, pin, delete, auto/manual grouping, per-NPC memory view, and trigger words.</dd></div>
+      <div><dt>Now</dt><dd>Memory panel supports record, edit, pin, archive/unarchive, delete, importance, triggers, owner and witness labels. Ledger/manual/archived segments group the list; each cast dossier shows that character's owned memories.</dd></div>
+      <div><dt>Open</dt><dd>Triggers are stored and shown; feeding is by pinned importance and witness, not keyword scanning.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="M04" data-cat="Memory" data-layer="Backend" data-status="Missing">
+<tr data-id="M04" data-cat="Memory" data-layer="Backend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-M04" aria-label="Pick NPC off-screen life"></td>
   <td class="id"><label for="pick-M04"><code>M04</code></label></td>
   <td class="feature">
     <div class="name">NPC off-screen life</div>
     <div class="cat">Memory &amp; NPCs</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>A cast member is present or absent, with notes. Nothing happens to them while off-screen.</dd></div>
-      <div><dt>Adds</dt><dd>Background tick, mini-goals, NPC-owned memories, importance, and day/time/location anchors.</dd></div>
+      <div><dt>Now</dt><dd>Absent cast carry a goal, an away-since turn and prose-established beats anchored to day/time/location. The prompt gets an ELSEWHERE section that forbids speaking for them. The director records only off-screen actions already stated, never an autonomous simulation.</dd></div>
+      <div><dt>Open</dt><dd>No background tick by design; it would invent events the prose never established.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="M05" data-cat="Memory" data-layer="Frontend" data-status="Partial">
+<tr data-id="M05" data-cat="Memory" data-layer="Frontend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-M05" aria-label="Pick NPC profile, portrait, colors"></td>
   <td class="id"><label for="pick-M05"><code>M05</code></label></td>
   <td class="feature">
     <div class="name">NPC profile, portrait, colors</div>
     <div class="cat">Memory &amp; NPCs</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>Cast cards show identity, tier, status and notes. Avatar is a static field; no profile popup or portrait tools.</dd></div>
-      <div><dt>Adds</dt><dd>Profile popup with bio, portrait generate/upload, dialogue color, and a per-character memory tab.</dd></div>
+      <div><dt>Now</dt><dd>The cast dossier shows avatar, tier, status, a coloured name, bio, goal, off-screen beats and owned memories. Bio, goal and colour are editable. Portraits reuse the entity avatar field.</dd></div>
+      <div><dt>Open</dt><dd>No image-generation pipeline; portrait upload stays the existing avatar path.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="W01" data-cat="World" data-layer="Both" data-status="Partial">
+<tr data-id="W01" data-cat="World" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-W01" aria-label="Pick Lorebook / World Info retrieval"></td>
   <td class="id"><label for="pick-W01"><code>W01</code></label></td>
   <td class="feature">
     <div class="name">Lorebook / World Info retrieval</div>
     <div class="cat">World &amp; lore</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>The main chat sees Loreweaver World Info, but the Wayfarer director digest contains no lorebook at all.</dd></div>
-      <div><dt>Adds</dt><dd>Typed lore entries, always/keyword activation, regex/selective/chance/order/depth, BM25/embeddings, feed caps.</dd></div>
+      <div><dt>Now</dt><dd>Wayfarer reads the active World Info through Loreweaver's own loader, activates always-on and keyword/selective/chance entries against the recent prose, scene and pending action, and feeds up to eight entries / 1,400 characters to the director. The World tab shows what is in play and can refresh it.</dd></div>
+      <div><dt>Open</dt><dd>Regex keys, depth insertion and embeddings/BM25 are not duplicated; Loreweaver's main-chat World Info still handles those, while Wayfarer's feed stays bounded.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
 <tr data-id="W02" data-cat="World" data-layer="Both" data-status="Partial">
@@ -503,36 +503,36 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge missing">Missing</span></td>
   <td class="size"><span class="badge size">L</span></td>
 </tr>
-<tr data-id="P02" data-cat="Presentation" data-layer="Both" data-status="Partial">
+<tr data-id="P02" data-cat="Presentation" data-layer="Both" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-P02" aria-label="Pick Context assembly + budget meter"></td>
   <td class="id"><label for="pick-P02"><code>P02</code></label></td>
   <td class="feature">
     <div class="name">Context assembly + budget meter</div>
     <div class="cat">Presentation &amp; system</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>A bounded digest and a 700-token character-based estimate; no section breakdown or live meter.</dd></div>
-      <div><dt>Adds</dt><dd>Explicit context sections, per-section budget, live token estimate, and per-call caps.</dd></div>
+      <div><dt>Now</dt><dd>Canonical section order with per-section caps and priority allocation; omitted/truncated telemetry; live Context meter in Settings; narration stays last.</dd></div>
+      <div><dt>Open</dt><dd>Character-based estimate, not a provider tokenizer.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-both">Both</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="P03" data-cat="Presentation" data-layer="Backend" data-status="Missing">
+<tr data-id="P03" data-cat="Presentation" data-layer="Backend" data-status="Partial">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-P03" aria-label="Pick Per-job model routing"></td>
   <td class="id"><label for="pick-P03"><code>P03</code></label></td>
   <td class="feature">
     <div class="name">Per-job model routing</div>
     <div class="cat">Presentation &amp; system</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>One free director profile handles every bookkeeping job.</dd></div>
-      <div><dt>Adds</dt><dd>Separate profiles for GM/check/trackers/memory/scene, sampling, max tokens, streaming, fallback.</dd></div>
+      <div><dt>Now</dt><dd>Director, Chronicler and Continuity reviewer each have a free-profile select, with the director as fallback.</dd></div>
+      <div><dt>Open</dt><dd>No per-job sampling knobs or multi-provider fallback chain.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-backend">Backend</span></td>
-  <td class="status"><span class="badge missing">Missing</span></td>
+  <td class="status"><span class="badge partial">Partial</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
 <tr data-id="P04" data-cat="Presentation" data-layer="Both" data-status="Partial">
@@ -551,20 +551,20 @@ h1 { margin: 0 0 8px; font-size: clamp(22px, 3.1vw, 30px); line-height: 1.12; le
   <td class="status"><span class="badge partial">Partial</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
-<tr data-id="P05" data-cat="Presentation" data-layer="Frontend" data-status="Partial">
+<tr data-id="P05" data-cat="Presentation" data-layer="Frontend" data-status="Done">
   <td class="pick"><input type="checkbox" class="pick-box" id="pick-P05" aria-label="Pick Version history + state rollback"></td>
   <td class="id"><label for="pick-P05"><code>P05</code></label></td>
   <td class="feature">
     <div class="name">Version history + state rollback</div>
     <div class="cat">Presentation &amp; system</div>
     <details class="detail"><summary>Now / adds</summary><dl>
-      <div><dt>Now</dt><dd>SillyTavern swipes and rerolls the text; Wayfarer has no state version browser or rollback.</dd></div>
-      <div><dt>Adds</dt><dd>Version browser tied to tracker snapshots; restore text and state together.</dd></div>
+      <div><dt>Now</dt><dd>The Journal timeline lists every completed turn with its snapshot. Selecting one previews the exact ledger, opens a per-turn tracker editor, and can restore that state; text stays under SillyTavern's swipe/rewind control, so the two always match the visible turn.</dd></div>
+      <div><dt>Open</dt><dd>No duplicate text-version browser; ST remains the owner of message text.</dd></div>
     </dl>
     </details>
   </td>
   <td class="layer"><span class="badge layer-frontend">Frontend</span></td>
-  <td class="status"><span class="badge partial">Partial</span></td>
+  <td class="status"><span class="badge done">Done</span></td>
   <td class="size"><span class="badge size">M</span></td>
 </tr>
 <tr data-id="P06" data-cat="Presentation" data-layer="Both" data-status="Missing">

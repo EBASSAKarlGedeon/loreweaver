@@ -3,6 +3,7 @@ import { visibleTrackers } from './trackers.js';
 import { checkDirective } from './checks.js';
 import { estimateTokens, safeStr, truncate } from './util.js';
 import { factLines, selectFacts } from './facts.js';
+import { loreLines } from './lore.js';
 
 function trackerLine(state, entity) {
     return visibleTrackers(state, entity, { includeHidden: true })
@@ -21,10 +22,10 @@ function memoryWitnesses(state, memory) {
         .join(', ');
 }
 
-export const SECTION_ORDER = ['scene', 'rule', 'hero', 'present', 'threads', 'pressure', 'chronicle', 'facts', 'continuity', 'memory', 'action', 'referee', 'narration'];
+export const SECTION_ORDER = ['scene', 'rule', 'hero', 'present', 'offscreen', 'lore', 'threads', 'pressure', 'chronicle', 'facts', 'continuity', 'memory', 'action', 'referee', 'narration'];
 
 const SECTION_CAPS = {
-    scene: 700, rule: 300, hero: 800, present: 900, threads: 1000, pressure: 600,
+    scene: 700, rule: 300, hero: 800, present: 900, offscreen: 600, lore: 1400, threads: 1000, pressure: 600,
     chronicle: 1500, facts: 1000, continuity: 500, memory: 900, action: 500, referee: 1200, narration: 1500,
 };
 
@@ -98,6 +99,21 @@ function sectionList(state) {
         ] });
     }
 
+    const absent = Object.values(state.cast || {}).filter(entity => entity && !(state.present || []).includes(entity.id) && entity.status !== 'dead').map(entity => {
+        const beat = (entity.beats || []).slice(-1)[0];
+        const bits = [displayName(entity)];
+        if (entity.absentSince) bits.push('away since turn ' + entity.absentSince);
+        if (entity.goal) bits.push('goal: ' + truncate(entity.goal, 160));
+        if (beat?.text) bits.push('last seen: ' + truncate(beat.text, 200));
+        return bits.join(' — ');
+    }).filter(line => / — /.test(line)).slice(0, 6);
+    if (absent.length) {
+        sections.push({ id: 'offscreen', priority: 7.5, cap: SECTION_CAPS.offscreen, lines: ['ELSEWHERE (off-screen, not present; do not speak for them):', ...absent.map(line => '- ' + line)] });
+    }
+
+    const lore = loreLines(state);
+    if (lore.length) sections.push({ id: 'lore', priority: 6.7, cap: SECTION_CAPS.lore, lines: lore });
+
     const pressure = threadPressure(state);
     const openThreads = (state.threads || []).filter(t => t.status === 'open');
     if (openThreads.length) {
@@ -121,11 +137,11 @@ function sectionList(state) {
         sections.push({ id: 'continuity', priority: 5, cap: SECTION_CAPS.continuity, lines: ['CONTINUITY: ' + truncate(lastJournal.summary, 300)] });
     }
 
-    const memories = (state.memory || []).filter(m => !m.archived).slice(-8);
+    const memories = (state.memory || []).filter(m => !m.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.importance || 2) - (a.importance || 2)).slice(0, 8);
     if (memories.length) {
         sections.push({ id: 'memory', priority: 6, cap: SECTION_CAPS.memory, lines: [
             'KNOWN (with witnesses):',
-            ...memories.map(m => '- ' + truncate(m.text, 220) + (memoryWitnesses(state, m) ? ' (witness: ' + memoryWitnesses(state, m) + ')' : '')),
+            ...memories.map(m => '- ' + truncate(m.text, 220) + (m.ownerId && state.cast[m.ownerId] ? ' (belongs to ' + displayName(state.cast[m.ownerId]) + ')' : '') + (memoryWitnesses(state, m) ? ' (witness: ' + memoryWitnesses(state, m) + ')' : '')),
         ] });
     }
 
@@ -259,11 +275,14 @@ export function stateDigest(state) {
             resources: e.resources,
             stats: e.stats,
             conditions: e.conditions,
+            goal: e.goal,
+            beats: (e.beats || []).slice(-2).map(beat => ({ text: truncate(beat.text, 200), day: beat.day, time: beat.time, location: beat.location })),
             notes: truncate(e.notes, 400),
         })),
         threads: (state.threads || []).filter(t => t.status === 'open').map(t => ({ id: t.id, title: t.title, kind: t.kind, openedSeq: t.openedSeq })),
-        memory: (state.memory || []).filter(m => !m.archived).slice(-10).map(m => ({ id: m.id, text: truncate(m.text, 300), witnesses: m.witnesses })),
-        facts: selectFacts(state, 8).map(f => ({ id: f.id, type: f.type, text: truncate(f.text, 240), importance: f.importance, durability: f.durability, subjects: f.subjects })),
+        memory: (state.memory || []).filter(m => !m.archived).slice(-10).map(m => ({ id: m.id, text: truncate(m.text, 300), witnesses: m.witnesses, ownerId: m.ownerId })),
+        facts: selectFacts(state, 8).map(f => ({ id: f.id, type: f.type, text: truncate(f.text, 240), importance: f.importance, durability: f.durability, subjects: f.subjects, knownBy: f.knownBy })),
+        lore: (state.lore?.entries || []).map(entry => ({ title: entry.title, text: truncate(entry.text, 500), source: entry.source })),
         map: (state.map?.pins || []).slice(-20),
     };
 }

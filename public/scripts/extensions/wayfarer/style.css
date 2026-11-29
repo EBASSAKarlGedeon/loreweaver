@@ -2133,3 +2133,16 @@ body.light .wf-context-bar {
     border-style: dashed;
 }
 
+
+.wf-continuity summary {
+    font-weight: 600;
+}
+
+.wf-continuity-card {
+    margin: 8px 0;
+}
+
+.wf-continuity-card .wf-quote {
+    margin: 4px 0 6px;
+}
+

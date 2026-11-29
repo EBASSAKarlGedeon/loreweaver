@@ -14,6 +14,7 @@ import {
     normalizeLedger,
     pinFact,
     retireFact,
+    updateFact,
     selectFacts,
 } from '../../public/scripts/extensions/wayfarer/src/facts.js';
 
@@ -44,6 +45,16 @@ test('a model fact needs evidence and keeps its source quote', () => {
     assert.equal(result.fact.subjects[0].id, corvin.id);
     assert.deepEqual(result.fact.subjects.map(subject => subject.name), ['Corvin Vale', 'Ashrith']);
     assert.deepEqual(result.fact.triggers, ['debt', 'oath']);
+});
+
+test('secret facts remember who learned them', () => {
+    const state = campaign();
+    const corvin = ensureEntity(state, { name: 'Corvin Vale', seq: 3 });
+    const fact = addFact(state, { type: 'secret', text: 'Corvin is the bell-thief.', knownBy: [corvin.id], evidence: 'He flinched.' }, { seq: 4 }).fact;
+    assert.equal(fact.knownBy[0].id, corvin.id);
+    assert.equal(fact.knownBy[0].name, 'Corvin Vale');
+    const edited = updateFact(state, fact.id, { knownBy: [state.hero.id] });
+    assert.equal(edited.fact.knownBy[0].id, state.hero.id);
 });
 
 test('facts reject game mechanics, duplicates and missing supersession targets', () => {
