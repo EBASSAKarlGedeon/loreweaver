@@ -15,7 +15,7 @@ import { validateFormula } from './src/formula.js';
 import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } from './src/checks.js';
 import { buildDeathMessages, deathFromState } from './src/death.js';
 import { applyChronicle, chapterReady, chroniclerDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
-import { addFact, expireFacts, pinFact, retireFact } from './src/facts.js';
+import { addFact, expireFacts, pinFact, retireFact, updateFact } from './src/facts.js';
 import { attachSnapshot, findSnapshotBefore, restoreSnapshot, snapshotEntries, trimSnapshotsAfter } from './src/timeline.js';
 import { headerHtml } from './src/ui/header.js';
 import { dockHtml } from './src/ui/dock.js';
@@ -33,6 +33,8 @@ let view = {
     busy: false,
     error: '',
     memoryFilter: 'all',
+    atlasFilter: 'all',
+    atlasReveal: false,
     castQuery: '',
     snapshotIndex: -1,
     adoption: null,
@@ -1246,6 +1248,23 @@ function handleForm(form) {
             }
             break;
         }
+        case 'fact-edit': {
+            const result = updateFact(state, safeStr(data.id, 80), {
+                type: safeStr(data.type || 'fact', 40),
+                text: safeStr(data.text, 500),
+                importance: safeInt(data.importance, 3),
+                durability: safeStr(data.durability || 'long', 40),
+                subjects: safeStr(data.subjects, 500).split(',').map(x => x.trim()).filter(Boolean),
+                triggers: safeStr(data.triggers, 500).split(',').map(x => x.trim()).filter(Boolean),
+            });
+            if (!result.ok) toast(result.error || 'Fact not saved.', 'danger');
+            else {
+                saveState();
+                render();
+                toast('Fact updated.');
+            }
+            break;
+        }
         case 'memory': {
             const text = safeStr(data.text, 800);
             if (!text) break;
@@ -1258,6 +1277,7 @@ function handleForm(form) {
                 witnesses: witnesses.length ? witnesses : [state.hero.id],
                 quote: '',
                 seq: state.seq,
+                messageIndex: state.lastMessageIndex,
                 source: 'manual',
                 manual: true,
                 archived: false,
@@ -1401,6 +1421,37 @@ function handleAction(action, target) {
             view.memoryFilter = target.dataset.filter || 'all';
             render();
             break;
+        case 'atlas-filter':
+            view.atlasFilter = target.dataset.filter || 'all';
+            render();
+            break;
+        case 'atlas-reveal':
+            view.atlasReveal = true;
+            render();
+            break;
+        case 'open-cast': {
+            const name = safeStr(target.dataset.name, 120);
+            view.tab = 'cast';
+            view.castQuery = name;
+            view.dockOpen = true;
+            render();
+            break;
+        }
+        case 'jump-source': {
+            const index = safeInt(target.dataset.index, -1);
+            if (index < 0) break;
+            view.dockOpen = false;
+            render();
+            const message = document.querySelector(`#chat .mes[mesid="${index}"]`);
+            if (!message) {
+                toast('That turn is not in the open chat.', 'warn');
+                break;
+            }
+            message.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            message.classList.add('wf-source-flash');
+            setTimeout(() => message.classList.remove('wf-source-flash'), 1800);
+            break;
+        }
         case 'resolve-thread': {
             const thread = state.threads.find(t => t.id === target.dataset.id);
             if (thread) {

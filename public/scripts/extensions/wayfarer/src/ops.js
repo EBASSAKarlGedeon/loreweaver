@@ -326,6 +326,7 @@ export function applyOp(state, op, ctx = {}) {
                 witnesses: witnesses.length ? witnesses : [state.hero.id],
                 quote: safeStr(op.quote || evidence, 600),
                 seq,
+                messageIndex: Number.isFinite(Number(ctx.messageIndex)) ? Math.max(0, Math.round(Number(ctx.messageIndex))) : -1,
                 source: safeStr(ctx.source || 'director', 40),
                 manual: ctx.manual === true,
                 archived: false,

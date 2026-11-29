@@ -2014,3 +2014,122 @@ body.light .wf-context-bar {
     overflow-wrap: anywhere;
 }
 
+
+.wf-source-flash {
+    animation: wf-source-pulse 1.8s ease-out;
+}
+
+@keyframes wf-source-pulse {
+    0%, 100% { box-shadow: none; }
+    20%, 60% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-gold) 80%, transparent); }
+}
+
+.wf-atlas-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 0 0 8px;
+    color: var(--wf-muted);
+    font-size: 11px;
+}
+
+.wf-atlas-counts b {
+    color: var(--wf-ink);
+    font-size: 13px;
+}
+
+.wf-atlas {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.wf-atlas-row {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: start;
+    padding: 7px 8px;
+    border: 1px solid var(--wf-border);
+    border-radius: var(--wf-radius);
+    background: color-mix(in srgb, var(--wf-panel-solid) 82%, transparent);
+}
+
+.wf-atlas-mark {
+    color: var(--wf-gold);
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    text-align: right;
+}
+
+.wf-atlas-body { min-width: 0; }
+
+.wf-atlas-title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    color: var(--wf-ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.wf-atlas-body p {
+    margin: 2px 0 3px;
+    color: var(--wf-ink);
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.wf-atlas-body small {
+    color: var(--wf-muted);
+    font-size: 10px;
+}
+
+.wf-atlas-row--fact .wf-atlas-mark,
+.wf-atlas-row--memory .wf-atlas-mark { color: var(--wf-green); }
+
+.wf-atlas-row--thread .wf-atlas-mark { color: var(--wf-red); }
+
+.wf-atlas-entities {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+    margin: 8px 0;
+}
+
+.wf-atlas-entity {
+    display: grid;
+    gap: 2px;
+    padding: 7px 8px;
+    border: 1px solid var(--wf-border);
+    border-radius: var(--wf-radius);
+    background: transparent;
+    color: var(--wf-ink);
+    text-align: left;
+    cursor: pointer;
+}
+
+.wf-atlas-entity:hover { border-color: var(--wf-gold); }
+
+.wf-atlas-entity small,
+.wf-atlas-place small { color: var(--wf-muted); font-size: 10px; }
+
+.wf-atlas-places {
+    display: grid;
+    gap: 4px;
+    border-top: 1px solid var(--wf-border);
+    padding-top: 8px;
+}
+
+.wf-atlas-place {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+}
+
+.wf-secret-gate {
+    border-style: dashed;
+}
+

@@ -161,6 +161,7 @@ export function normalizeState(raw) {
         witnesses: dedupeStrings(asArray(memory.witnesses)),
         quote: safeStr(memory.quote || memory.evidence || '', 600),
         seq: Math.max(0, Math.round(Number(memory.seq) || 0)),
+        messageIndex: Number.isFinite(Number(memory.messageIndex)) ? Math.max(0, Math.round(Number(memory.messageIndex))) : -1,
         source: safeStr(memory.source || 'director', 40),
         manual: memory.source === 'adoption' ? false : memory.manual === true,
         archived: memory.archived === true,

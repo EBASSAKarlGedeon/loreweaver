@@ -177,6 +177,24 @@ export function addFact(state, input, { seq = 0, messageIndex = null, source = '
     return { ok: true, fact, superseded, chip: { kind: 'fact', label: `Fact recorded: ${text.slice(0, 60)}`, detail: text } };
 }
 
+export function updateFact(state, id, patch = {}) {
+    const fact = ledgerFacts(state).find(item => item.id === id);
+    if (!fact) return { ok: false, error: 'fact.update: no fact' };
+    if (patch.text !== undefined) {
+        const text = safeStr(patch.text, 500);
+        if (!text) return { ok: false, error: 'fact.update: text required' };
+        if (!proseOnly(text)) return { ok: false, error: 'fact.update: game mechanics are not allowed in a durable fact' };
+        fact.text = text;
+    }
+    if (patch.type !== undefined) fact.type = FACT_TYPES.includes(patch.type) ? patch.type : fact.type;
+    if (patch.importance !== undefined) fact.importance = clamp(safeInt(patch.importance, fact.importance), 1, 5);
+    if (patch.durability !== undefined) fact.durability = FACT_DURABILITY.includes(patch.durability) ? patch.durability : fact.durability;
+    if (patch.subjects !== undefined) fact.subjects = subjectList(state, patch.subjects);
+    if (patch.triggers !== undefined) fact.triggers = dedupeStrings(patch.triggers).slice(0, 8).map(value => safeStr(value, 60));
+    fact.updatedAt = nowIso();
+    return { ok: true, fact };
+}
+
 export function retireFact(state, id, { seq = 0, reason = '', manual = false } = {}) {
     const fact = activeFacts(state).find(item => item.id === id);
     if (!fact) return { ok: false, error: 'fact.retire: no active fact' };

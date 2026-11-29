@@ -5,6 +5,7 @@ import { threadPressure } from '../snapshot.js';
 import { effectiveStats } from '../abilities.js';
 import { checkOutcome } from '../checks.js';
 import { activeFacts, factSummary, ledgerFacts, selectFacts } from '../facts.js';
+import { ATLAS_FILTERS, atlasCounts, atlasEntries, worldIndex } from '../atlas.js';
 import { abilityList, avatarHtml, barsHtml, chipHtml, empty, icon, pill, quote, resourceEditor, section, statEditor, statGrid } from './components.js';
 
 function trackerAddForm(owner, label = 'Add tracker') {
@@ -209,19 +210,78 @@ function chroniclePanel(state, view) {
     `);
 }
 
+function factTypeOptions(selected = 'fact') {
+    return ['fact', 'world', 'character', 'relationship', 'place', 'item', 'faction', 'event', 'secret'].map(type =>
+        `<option value="${type}" ${selected === type ? 'selected' : ''}>${type[0].toUpperCase() + type.slice(1)}</option>`).join('');
+}
+
+function atlasPanel(state, view) {
+    const filter = view.atlasFilter || 'all';
+    const reveal = view.atlasReveal === true;
+    const counts = atlasCounts(state);
+    const secrets = activeFacts(state).filter(fact => fact.type === 'secret').length;
+    const entries = atlasEntries(state, { filter, reveal, snapshots: view.snapshots || [], limit: 24 });
+    const filters = ATLAS_FILTERS.map(([key, label]) =>
+        `<button class="wf-seg ${filter === key ? 'is-active' : ''}" data-wf-action="atlas-filter" data-filter="${key}">${esc(label)}</button>`).join('');
+    const rows = entries.length ? entries.map(entry => `<div class="wf-atlas-row wf-atlas-row--${esc(entry.kind)}">
+        <div class="wf-atlas-mark">${esc(entry.seq)}</div>
+        <div class="wf-atlas-body"><div class="wf-atlas-title">${esc(truncate(entry.title, 80))}${entry.retired ? pill('retired') : ''}</div>
+        <p>${esc(truncate(entry.summary, 190))}</p><small>${[entry.meta, entry.kind].filter(Boolean).map(esc).join(' · ')}</small></div>
+        ${entry.index >= 0 ? `<button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="jump-source" data-index="${esc(entry.index)}">${icon('arrow-up-right-from-square')}</button>` : ''}
+    </div>`).join('') : empty('Nothing under this lens yet.', 'Scenes, durable facts, witnessed memories and threads gather here.');
+    const index = worldIndex(state, { reveal });
+    const entityCards = index.entities.slice(0, 12).map(entity => `<button class="wf-atlas-entity" data-wf-action="open-cast" data-name="${esc(entity.name)}">
+        <b>${esc(entity.name)}</b><small>${esc([entity.tier, entity.status, `${entity.count} fact${entity.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '))}</small>
+    </button>`).join('');
+    const placeCards = index.places.slice(0, 12).map(place => `<div class="wf-atlas-place"><b>${esc(place.name)}</b><small>${esc(place.count)} fact${place.count === 1 ? '' : 's'}</small></div>`).join('');
+    return section('Memory Atlas', `
+        <div class="wf-atlas-counts"><span><b>${esc(counts.scenes)}</b> scenes</span><span><b>${esc(counts.facts)}</b> facts</span><span><b>${esc(counts.memories)}</b> witnessed</span><span><b>${esc(counts.threads)}</b> threads</span></div>
+        <div class="wf-segmented">${filters}</div>
+        <div class="wf-atlas">${rows}</div>
+        <details class="wf-details wf-atlas-world"><summary>${icon('globe')} World index</summary>
+            <div class="wf-atlas-entities">${entityCards || '<p class="wf-muted wf-small">No named cast yet.</p>'}</div>
+            ${placeCards ? `<div class="wf-atlas-places">${placeCards}</div>` : ''}
+        </details>
+    `, { action: secrets && !reveal ? `<button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="atlas-reveal">Reveal ${esc(secrets)} secret${secrets === 1 ? '' : 's'}</button>` : '' });
+}
+
 function factsPanel(state, view) {
     const counts = factSummary(state);
-    const active = selectFacts(state, 12);
-    const retired = ledgerFacts(state).filter(fact => !activeFacts(state).some(open => open.id === fact.id)).slice(-6).reverse();
+    const reveal = view.atlasReveal === true;
+    const allActive = selectFacts(state, 24);
+    const hiddenSecrets = reveal ? 0 : allActive.filter(fact => fact.type === 'secret').length;
+    const active = allActive.filter(fact => reveal || fact.type !== 'secret').slice(0, 12);
+    const activeIds = new Set(activeFacts(state).map(fact => fact.id));
+    const retired = ledgerFacts(state).filter(fact => !activeIds.has(fact.id) && (reveal || fact.type !== 'secret')).slice(-6).reverse();
+    const gate = hiddenSecrets ? `<article class="wf-card wf-secret-gate">
+        <div class="wf-card-head"><b>${esc(hiddenSecrets)} secret${hiddenSecrets === 1 ? '' : 's'} kept behind the veil</b>${pill('spoilers', 'title')}</div>
+        <p class="wf-muted wf-small">The director knows these. Reveal them only when you want the whole board.</p>
+        <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="atlas-reveal">Reveal secrets</button>
+    </article>` : '';
     const cards = active.map(fact => {
         const subjects = (fact.subjects || []).map(subject => subject.name).filter(Boolean).join(', ');
+        const snapshotIndex = (view.snapshots || []).find(entry => Number(entry.seq) === Number(fact.validFrom))?.index;
+        const sourceIndex = Number(fact.source?.messageIndex) >= 0 ? Number(fact.source.messageIndex) : (Number.isFinite(Number(snapshotIndex)) ? Number(snapshotIndex) : -1);
         return `<article class="wf-card wf-fact${fact.pinned ? ' is-pinned' : ''}">
             <div class="wf-card-head"><b>${esc(truncate(fact.text, 240))}</b>${pill(fact.type, 'accent')}${fact.pinned ? pill('pinned', 'title') : ''}</div>
             <div class="wf-meta-line">${[`importance ${fact.importance}`, fact.durability, subjects, `turn ${fact.validFrom}`].filter(Boolean).map(esc).join(' · ')}</div>
             <div class="wf-form-row">
                 <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="pin-fact" data-id="${esc(fact.id)}">${fact.pinned ? 'Unpin' : 'Pin'}</button>
                 <button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="retire-fact" data-id="${esc(fact.id)}">Retire</button>
+                ${sourceIndex >= 0 ? `<button class="wf-btn wf-btn--small wf-btn--ghost" data-wf-action="jump-source" data-index="${esc(sourceIndex)}">${icon('arrow-up-right-from-square')}</button>` : ''}
             </div>
+            <details class="wf-details wf-fact-edit"><summary>${icon('pen')} Edit this fact</summary>
+                <form class="wf-form wf-form--grid" data-wf-form="fact-edit">
+                    <input type="hidden" name="id" value="${esc(fact.id)}">
+                    <label>Type<select name="type">${factTypeOptions(fact.type)}</select></label>
+                    <label>Importance<input type="number" name="importance" value="${esc(fact.importance)}" min="1" max="5"></label>
+                    <label>Durability<select name="durability"><option value="long" ${fact.durability === 'long' ? 'selected' : ''}>Long</option><option value="permanent" ${fact.durability === 'permanent' ? 'selected' : ''}>Permanent</option><option value="scene" ${fact.durability === 'scene' ? 'selected' : ''}>This scene</option></select></label>
+                    <label>Subjects<input name="subjects" value="${esc(subjects)}"></label>
+                    <label class="wf-form-wide">Fact<textarea name="text" rows="2" maxlength="500" required>${esc(fact.text)}</textarea></label>
+                    <label class="wf-form-wide">Triggers<input name="triggers" value="${esc((fact.triggers || []).join(', '))}"></label>
+                    <div class="wf-form-wide wf-form-actions"><button class="wf-btn" type="submit">Save fact</button></div>
+                </form>
+            </details>
         </article>`;
     }).join('');
     const retiredCards = retired.length ? `<details class="wf-details"><summary>${icon('clock-rotate-left')} Retired facts (${esc(counts.retired)})</summary>${retired.map(fact => `<article class="wf-card wf-fact is-retired">
@@ -229,11 +289,12 @@ function factsPanel(state, view) {
         <div class="wf-meta-line">${esc(fact.retiredReason || 'retired')} · turn ${esc(fact.validFrom)}–${esc(fact.validTo ?? '?')}</div>
     </article>`).join('')}</details>` : '';
     return section(`Durable facts (${counts.active})`, `
-        ${cards || empty('No durable facts yet.', 'A promise, a secret, a place rule, or a bond that later scenes must honor belongs here.')}
+        ${gate}
+        ${cards || (hiddenSecrets ? '' : empty('No durable facts yet.', 'A promise, a secret, a place rule, or a bond that later scenes must honor belongs here.'))}
         ${retiredCards}
         <details class="wf-details wf-fact-add"><summary>${icon('plus')} Add a durable fact</summary>
             <form class="wf-form wf-form--grid" data-wf-form="fact">
-                <label>Type<select name="type"><option value="fact">Fact</option><option value="world">World</option><option value="character">Character</option><option value="relationship">Relationship</option><option value="place">Place</option><option value="item">Item</option><option value="faction">Faction</option><option value="event">Event</option><option value="secret">Secret</option></select></label>
+                <label>Type<select name="type">${factTypeOptions('fact')}</select></label>
                 <label>Importance<input type="number" name="importance" value="3" min="1" max="5"></label>
                 <label>Durability<select name="durability"><option value="long">Long</option><option value="permanent">Permanent</option><option value="scene">This scene</option></select></label>
                 <label>Subjects<input name="subjects" placeholder="Ashrith, Corvin"></label>
@@ -267,6 +328,7 @@ function memoryPanel(state, view) {
         </article>`;
     }).join('') : empty('Nothing witnessed yet.', 'Memory records what a character actually saw, not everything that happened.');
     return `
+        ${atlasPanel(state, view)}
         ${chroniclePanel(state, view)}
         ${factsPanel(state, view)}
         <div class="wf-segmented">${filters}</div>

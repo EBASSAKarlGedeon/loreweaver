@@ -141,6 +141,21 @@ test('durable facts render with pin, retire and manual-add controls', () => {
     assert.equal(Array.from(doc.querySelectorAll('details')).some(item => /Retired facts/.test(item.textContent)), true);
 });
 
+test('the Memory Atlas filters events and gates secrets', () => {
+    const state = campaign();
+    state.chronicle.scenes = [{ id: 's1', title: 'The Bell', summary: 'The floor opens.', closedSeq: 6, sourceTo: 18 }];
+    addFact(state, { type: 'secret', text: 'Corvin is the bell-thief.', evidence: 'He flinched.' }, { seq: 6 });
+    const filtered = dom(panelHtml('memory', state, { atlasFilter: 'scene', snapshots: [{ index: 18, seq: 6 }] }));
+    assert.equal(filtered.querySelectorAll('.wf-atlas-row').length, 1);
+    assert.match(filtered.querySelector('.wf-atlas-row').textContent, /The Bell/);
+    assert.equal(filtered.querySelector('.wf-atlas-row [data-wf-action="jump-source"]').dataset.index, '18');
+    assert.match(filtered.querySelector('.wf-secret-gate').textContent, /1 secret/);
+    assert.equal(filtered.querySelector('.wf-fact'), null);
+    const revealed = dom(panelHtml('memory', state, { atlasReveal: true }));
+    assert.equal(revealed.querySelector('.wf-secret-gate'), null);
+    assert.match(revealed.body.textContent, /bell-thief/);
+});
+
 test('settings excludes paid and GLM profiles', () => {
     const state = campaign();
     const doc = dom(panelHtml('settings', state, {
