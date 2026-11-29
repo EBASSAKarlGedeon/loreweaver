@@ -10,7 +10,7 @@ npm run test:wayfarer
 npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet
 ```
 
-Expected: 186 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
+Expected: 187 tests pass, 0 fail; ESLint exits 0. The tests cover schema migration, entity naming and merges,
 tracker definitions and opt-outs, op application and evidence gates, timeline snapshots and restore, director
 parsing/validation/repair, prompt budgeting/thread pressure, local checks and death, facts and supersession,
 chronicle, continuity, lorebook activation, Memory Atlas projection, adoption, generation event index

@@ -43,6 +43,22 @@ test('Wayfarer does not add a server endpoint or a network fetch', () => {
     assert.equal(/\/api\//.test(index), false);
 });
 
+test('every relative named import in the controller resolves to an export', () => {
+    const pattern = /import\s*\{([^}]+)\}\s*from\s*'([^']+)'/g;
+    for (const match of index.matchAll(pattern)) {
+        const names = match[1].split(',').map(name => name.trim().split(/\s+as\s+/)[0]).filter(Boolean);
+        if (!match[2].startsWith('.')) continue;
+        const source = readFileSync(join(extension, match[2]), 'utf8');
+        const exported = new Set([
+            ...[...source.matchAll(/export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z0-9_$]+)/g)].map(item => item[1]),
+            ...[...source.matchAll(/export\s*\{([^}]+)\}/g)].flatMap(item => item[1].split(',').map(name => name.trim().split(/\s+as\s+/).pop())),
+        ]);
+        for (const name of names) {
+            assert.ok(exported.has(name), `${match[2]} should export ${name}`);
+        }
+    }
+});
+
 test('debug surface exposes state without leaking secrets', () => {
     assert.match(index, /window\.Wayfarer =/);
     assert.match(index, /getState:/);

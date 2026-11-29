@@ -14,7 +14,7 @@ import { normalizeAbility, preparePlayerAction } from './src/abilities.js';
 import { validateFormula } from './src/formula.js';
 import { applyBonusesToCheck, checkChip, checkOutcome, checkLabel, rollCheck } from './src/checks.js';
 import { buildDeathMessages, deathFromState } from './src/death.js';
-import { applyChronicle, chapterReady, chroniclerDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
+import { applyChronicle, chapterReady, chronicleDue, markChronicleDirty, runChronicler } from './src/chronicle.js';
 import { addFact, expireFacts, pinFact, retireFact, updateFact } from './src/facts.js';
 import { applyContinuity, markContinuityError, runContinuity } from './src/continuity.js';
 import { selectLore } from './src/lore.js';
@@ -749,7 +749,7 @@ async function runTurn(index, expectedState = state) {
         const ending = deathFromState(state, state.hero, { messageIndex: index });
         if (ending) state.death = ending;
         let chronicleScene = null;
-        if (!ending && settings.autoChronicler !== false && chroniclerDue(state, { every: settings.chronicleEvery })) {
+        if (!ending && settings.autoChronicler !== false && chronicleDue(state, { every: settings.chronicleEvery })) {
             const chronicleResult = await chronicleTurn(index, { seq });
             if (state !== runState || !state.active) return;
             if (chronicleResult.ok) chronicleScene = chronicleResult.scene;

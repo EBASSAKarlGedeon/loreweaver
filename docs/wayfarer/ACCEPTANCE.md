@@ -2,7 +2,7 @@
 
 Status recorded after the final test pass in the `Loreweaver-rpg` checkout.
 
-- Automated suite: **186 tests, 186 pass, 0 fail** (`npm run test:wayfarer`).
+- Automated suite: **187 tests, 187 pass, 0 fail** (`npm run test:wayfarer`).
 - Lint: **0 errors** (`npx eslint public/scripts/extensions/wayfarer tests/wayfarer --quiet`).
 - Visual review: 22 baseline captures at 1440x900, 728x900, and 375x800 at 1x; dark plus simulated light.
   They predate the memory, lore and resolution work. Seven `wave1-*` captures record the tracker, timeline and
