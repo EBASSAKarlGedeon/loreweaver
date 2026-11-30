@@ -1,0 +1,994 @@
+// Saga — story memory for SillyTavern / Loreweaver.
+// Browser-only: chat metadata for the current story, localStorage for
+// explicitly promoted cross-chat records. No server endpoint is required.
+
+import { ConnectionManagerRequestService } from '../shared.js';
+import { normalizeCard, normalizeSettings, normalizeState } from './src/schema.js';
+import {
+    currentOwner, handleMessageDeleted, loadChatState, loadVault, markMessageChanged,
+    mergeVaultCards, promoteCard, saveChatState,
+} from './src/store.js';
+import { arcWindow, nextWindow, runArc, runExtraction } from './src/extract.js';
+import { buildInjection, emptyInjection, povOptions } from './src/context.js';
+import { downloadJson, escapeHtml, estimateTokens, nowIso, readFileAsText, safeStr, truncate } from './src/util.js';
+import { overlayHtml } from './src/ui/overlay.js';
+
+const EXTENSION = 'saga';
+const PROMPT_KEY = 'saga-memory';
+const LOG = '[saga]';
+
+let state = normalizeState(null);
+let settings = normalizeSettings(null);
+let injection = emptyInjection(settings);
+let vaultCards = [];
+let root = null;
+let booted = false;
+let runBusy = false;
+let scanStop = false;
+let autoTimer = null;
+let autoChain = 0;
+let abortController = null;
+const view = {
+    open: false,
+    tab: 'memories',
+    query: '',
+    kind: 'all',
+    filter: 'all',
+    editing: null,
+    busy: false,
+    scanning: false,
+    status: '',
+    pov: 'auto',
+    povNames: [],
+};
+
+function ctx() {
+    return globalThis.SillyTavern?.getContext?.() || {};
+}
+
+function errorText(error) {
+    return safeStr(error?.cause?.message) || safeStr(error?.message) || String(error || 'Unknown error');
+}
+
+function profiles() {
+    try {
+        return ConnectionManagerRequestService.getSupportedProfiles();
+    } catch (error) {
+        console.warn(LOG, 'connection manager unavailable', error);
+        return [];
+    }
+}
+
+function profileId() {
+    const list = profiles();
+    if (settings.profileId && list.some(profile => profile.id === settings.profileId)) return settings.profileId;
+    const active = ctx().extensionSettings?.connectionManager?.selectedProfile;
+    if (active && list.some(profile => profile.id === active)) return active;
+    return list[0]?.id || '';
+}
+
+function profileLabel() {
+    const id = profileId();
+    const profile = profiles().find(item => item.id === id);
+    if (!profile) return 'no supported profile';
+    return profile.name ? `${profile.name} · ${profile.model || profile.api || ''}` : (profile.model || profile.api || id);
+}
+
+function loadSettings() {
+    const c = ctx();
+    settings = normalizeSettings(c.extensionSettings?.[EXTENSION]);
+    if (c.extensionSettings) c.extensionSettings[EXTENSION] = settings;
+    if (!view.pov || view.pov === 'auto' || view.pov === 'public') view.pov = settings.pov;
+}
+
+function persistSettings() {
+    const c = ctx();
+    if (c.extensionSettings) c.extensionSettings[EXTENSION] = settings;
+    c.saveSettingsDebounced?.();
+}
+
+function saveState() {
+    saveChatState(ctx(), state);
+}
+
+function refreshVault() {
+    const c = ctx();
+    const owner = currentOwner(c);
+    vaultCards = settings.crossChat && owner ? loadVault(c, owner.scope).cards : [];
+}
+
+function loadChat() {
+    const c = ctx();
+    state = loadChatState(c);
+    refreshVault();
+    view.pov = settings.pov;
+    view.povNames = povOptions(c);
+    view.editing = null;
+    view.query = '';
+    view.kind = 'all';
+    view.filter = 'all';
+    view.status = '';
+    updatePrompt();
+    renderSettings();
+    renderOverlay();
+}
+
+function effectiveSettings() {
+    return { ...settings, pov: view.pov || settings.pov };
+}
+
+function updatePrompt() {
+    const c = ctx();
+    try {
+        if (!settings.enabled) {
+            injection = emptyInjection(settings);
+            c.setExtensionPrompt?.(PROMPT_KEY, '', 1, settings.depth, false);
+            return;
+        }
+        injection = buildInjection({ context: c, state, settings: effectiveSettings(), vaultCards });
+        c.setExtensionPrompt?.(PROMPT_KEY, injection.text, 1, settings.depth, false);
+    } catch (error) {
+        console.warn(LOG, 'could not build context', error);
+        state.lastError = errorText(error);
+        injection = emptyInjection(settings);
+    }
+}
+
+async function transport(id, messages, maxTokens, { signal } = {}) {
+    let override = {};
+    try {
+        const profile = ConnectionManagerRequestService.getProfile(id);
+        if (/nemotron|reason/i.test(String(profile?.model || ''))) override = { reasoning_effort: 'none' };
+    } catch {
+        // The request itself will report a missing profile clearly.
+    }
+    try {
+        return await ConnectionManagerRequestService.sendRequest(id, messages, maxTokens, {
+            stream: false,
+            extractData: false,
+            includePreset: false,
+            includeInstruct: false,
+            signal,
+        }, override);
+    } catch (error) {
+        throw new Error(errorText(error), { cause: error });
+    }
+}
+
+function pendingCount() {
+    const c = ctx();
+    const length = Array.isArray(c.chat) ? c.chat.length : 0;
+    const end = length - 1 - Math.max(0, settings.recentTurns);
+    return Math.max(0, end - Math.max(-1, state.lastExtractedIndex));
+}
+
+async function processWindow(win) {
+    const c = ctx();
+    const id = profileId();
+    if (!id) throw new Error('No supported connection profile. Choose one in Saga settings.');
+    const chatRef = c.chat;
+    const result = await runExtraction({
+        transport,
+        profileId: id,
+        context: c,
+        state,
+        settings,
+        from: win.from,
+        to: win.to,
+        signal: abortController?.signal,
+    });
+    if (ctx().chat !== chatRef) return { switched: true, added: 0, warnings: [] };
+    state = result.state;
+    saveState();
+    let arcError = '';
+    const arcWin = arcWindow(state, c, settings);
+    if (arcWin) {
+        try {
+            const arcResult = await runArc({
+                transport,
+                profileId: id,
+                context: c,
+                state,
+                from: arcWin.from,
+                to: arcWin.to,
+                signal: abortController?.signal,
+            });
+            if (ctx().chat === chatRef) {
+                state = arcResult.state;
+                saveState();
+            }
+        } catch (error) {
+            if (error?.name !== 'AbortError') arcError = errorText(error);
+            console.warn(LOG, 'chapter rollup failed', error);
+        }
+    }
+    updatePrompt();
+    renderSettings();
+    renderOverlay();
+    return {
+        switched: false,
+        added: result.added?.length || 0,
+        merged: result.merged?.length || 0,
+        warnings: result.warnings || [],
+        arcError,
+    };
+}
+
+function notify(message, kind = 'info') {
+    view.status = message;
+    const toast = globalThis.toastr?.[kind];
+    if (typeof toast === 'function') toast(message, 'Saga');
+    renderOverlay();
+}
+
+async function processNext({ manual = false } = {}) {
+    if (runBusy) return { ok: false, busy: true };
+    const win = nextWindow(ctx(), state, settings);
+    if (!win) {
+        if (manual) notify('No new messages to read.');
+        return { ok: false, empty: true };
+    }
+    runBusy = true;
+    view.busy = true;
+    view.scanning = false;
+    abortController = new AbortController();
+    view.status = 'Reading messages…';
+    renderOverlay();
+    renderSettings();
+    try {
+        const result = await processWindow(win);
+        if (result.switched) return { ok: false, switched: true };
+        const bits = [];
+        if (result.added) bits.push(`${result.added} new`);
+        if (result.merged) bits.push(`${result.merged} merged`);
+        if (!bits.length) bits.push('nothing durable');
+        view.status = `Read ${win.to - win.from + 1} messages: ${bits.join(', ')}.`;
+        if (result.arcError) view.status += ` Chapter rollup failed: ${truncate(result.arcError, 160)}`;
+        if (manual && result.warnings.length) view.status += ` ${result.warnings.length} warning${result.warnings.length === 1 ? '' : 's'}.`;
+        return { ok: true, ...result };
+    } catch (error) {
+        if (error?.name === 'AbortError' || abortController?.signal.aborted) {
+            view.status = 'Stopped.';
+            return { ok: false, aborted: true };
+        }
+        state.lastError = errorText(error);
+        saveState();
+        notify(`Could not read the chat: ${truncate(state.lastError, 180)}`, 'error');
+        return { ok: false, error: state.lastError };
+    } finally {
+        runBusy = false;
+        view.busy = false;
+        abortController = null;
+        renderOverlay();
+        renderSettings();
+    }
+}
+
+function scheduleAuto(delay = 1300) {
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(async () => {
+        if (!settings.enabled || !settings.auto || runBusy) return;
+        if (pendingCount() < Math.max(2, settings.autoEvery)) return;
+        if (autoChain >= 4) return;
+        autoChain += 1;
+        const result = await processNext();
+        if (result.ok && pendingCount() >= settings.autoEvery && autoChain < 4) scheduleAuto(700);
+    }, delay);
+}
+
+async function scanAll() {
+    if (runBusy) return;
+    const c = ctx();
+    const chatRef = c.chat;
+    runBusy = true;
+    view.busy = true;
+    view.scanning = true;
+    scanStop = false;
+    abortController = new AbortController();
+    view.status = 'Scanning the chat…';
+    renderOverlay();
+    renderSettings();
+    let batches = 0;
+    try {
+        while (!scanStop && ctx().chat === chatRef) {
+            const win = nextWindow(ctx(), state, settings);
+            if (!win) break;
+            view.status = `Scanning: message ${win.from + 1} to ${win.to + 1}…`;
+            renderOverlay();
+            await processWindow(win);
+            batches += 1;
+            if (batches >= 200) break;
+            await new Promise(resolve => setTimeout(resolve, 120));
+        }
+        view.status = scanStop ? `Stopped after ${batches} batch${batches === 1 ? '' : 'es'}.` : `Scanned ${batches} batch${batches === 1 ? '' : 'es'}.`;
+    } catch (error) {
+        if (error?.name === 'AbortError' || abortController?.signal.aborted) {
+            view.status = `Stopped after ${batches} batch${batches === 1 ? '' : 'es'}.`;
+        } else {
+            state.lastError = errorText(error);
+            saveState();
+            view.status = `Scan failed: ${truncate(state.lastError, 160)}`;
+        }
+    } finally {
+        runBusy = false;
+        view.busy = false;
+        view.scanning = false;
+        abortController = null;
+        scanStop = false;
+        renderOverlay();
+        renderSettings();
+    }
+}
+
+function stopRun() {
+    scanStop = true;
+    abortController?.abort();
+    view.status = 'Stopping…';
+    renderOverlay();
+}
+
+function exportState() {
+    const c = ctx();
+    const owner = currentOwner(c);
+    const payload = {
+        app: 'saga',
+        version: 1,
+        exportedAt: nowIso(),
+        chat: safeStr(c.chatId) || 'chat',
+        owner,
+        state,
+        vault: settings.crossChat && owner ? loadVault(c, owner.scope) : null,
+    };
+    const name = (safeStr(c.chatId) || 'saga').replace(/[^a-z0-9._-]+/gi, '-').slice(0, 60);
+    downloadJson(`saga-${name}.json`, payload);
+    notify('Exported Saga data.');
+}
+
+function importData(parsed) {
+    const incoming = normalizeState(parsed?.state || parsed);
+    if (!incoming.cards.length && !incoming.arcs.length) throw new Error('The file has no Saga memories.');
+    state.cards = mergeVaultCards(state.cards, incoming.cards);
+    const byId = new Map(state.arcs.map(arc => [arc.id, arc]));
+    for (const arc of incoming.arcs) {
+        const existing = byId.get(arc.id);
+        if (!existing || String(arc.updatedAt) > String(existing.updatedAt)) byId.set(arc.id, arc);
+    }
+    state.arcs = [...byId.values()];
+    state.lastExtractedIndex = Math.max(state.lastExtractedIndex, incoming.lastExtractedIndex);
+    state.lastArcIndex = Math.max(state.lastArcIndex, incoming.lastArcIndex);
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify(`Imported ${incoming.cards.length} memories and ${incoming.arcs.length} chapters.`, 'success');
+}
+
+async function importFile(file) {
+    try {
+        const text = await readFileAsText(file);
+        importData(JSON.parse(text));
+    } catch (error) {
+        notify(`Import failed: ${truncate(errorText(error), 160)}`, 'error');
+    }
+}
+
+function ensureRoot() {
+    if (root) return root;
+    root = document.createElement('div');
+    root.id = 'saga-root';
+    root.hidden = true;
+    document.body.append(root);
+    root.addEventListener('click', onRootClick);
+    root.addEventListener('change', onRootChange);
+    root.addEventListener('input', onRootInput);
+    root.addEventListener('submit', onRootSubmit);
+    return root;
+}
+
+function renderOverlay() {
+    const el = ensureRoot();
+    if (!view.open) {
+        el.hidden = true;
+        return;
+    }
+    const previousBody = el.querySelector('.saga-body');
+    const scrollTop = previousBody?.scrollTop || 0;
+    const previousChips = el.querySelector('.saga-kind-chips');
+    const chipsLeft = previousChips?.scrollLeft || 0;
+    const active = document.activeElement;
+    const activeId = active && el.contains(active) ? active.id : '';
+    let selectionStart = null;
+    let selectionEnd = null;
+    try {
+        if (activeId && typeof active.selectionStart === 'number') {
+            selectionStart = active.selectionStart;
+            selectionEnd = active.selectionEnd;
+        }
+    } catch {
+        // Some input types do not expose a selection.
+    }
+    el.hidden = false;
+    el.innerHTML = overlayHtml({
+        state,
+        view,
+        injection,
+        settings,
+        owner: currentOwner(ctx()),
+        profileLabel: profileLabel(),
+    });
+    const body = el.querySelector('.saga-body');
+    if (body) body.scrollTop = scrollTop;
+    const chips = el.querySelector('.saga-kind-chips');
+    if (chips) chips.scrollLeft = chipsLeft;
+    if (activeId) {
+        const next = el.querySelector(`#${activeId}`);
+        if (next) {
+            next.focus({ preventScroll: true });
+            if (selectionStart !== null && typeof next.setSelectionRange === 'function') {
+                try { next.setSelectionRange(selectionStart, selectionEnd); } catch { /* not a text input */ }
+            }
+        }
+    } else if (view.editing) {
+        el.querySelector('.saga-editor input[name=title]')?.focus({ preventScroll: true });
+    }
+}
+
+function renderSettings() {
+    const panel = document.getElementById('saga-settings');
+    if (!panel) return;
+    const list = profiles();
+    const profileSelect = panel.querySelector('#saga-set-profile');
+    if (profileSelect) {
+        const options = ['<option value=\'\'>Follow active profile</option>']
+            .concat(list.map(profile => `<option value='${escapeHtml(profile.id)}'>${escapeHtml(profile.name || profile.model || profile.id)}</option>`));
+        if (settings.profileId && !list.some(profile => profile.id === settings.profileId)) {
+            options.push(`<option value='${escapeHtml(settings.profileId)}'>Unavailable: ${escapeHtml(settings.profileId)}</option>`);
+        }
+        profileSelect.innerHTML = options.join('');
+        profileSelect.value = settings.profileId;
+    }
+    const values = {
+        'saga-set-auto-every': settings.autoEvery,
+        'saga-set-arc-every': settings.arcEvery,
+        'saga-set-batch': settings.batchSize,
+        'saga-set-recent': settings.recentTurns,
+        'saga-set-budget': settings.maxInjectTokens,
+        'saga-set-arc-pct': settings.arcBudgetPct,
+        'saga-set-cards': settings.maxCards,
+        'saga-set-min-importance': settings.minImportance,
+        'saga-set-depth': settings.depth,
+    };
+    for (const [id, value] of Object.entries(values)) {
+        const field = panel.querySelector(`#${id}`);
+        if (field && document.activeElement !== field) field.value = String(value);
+    }
+    const checks = {
+        'saga-set-enabled': settings.enabled,
+        'saga-set-auto': settings.auto,
+        'saga-set-approve': settings.autoApprove,
+        'saga-set-cross': settings.crossChat,
+    };
+    for (const [id, value] of Object.entries(checks)) {
+        const field = panel.querySelector(`#${id}`);
+        if (field) field.checked = value;
+    }
+    const povSelect = panel.querySelector('#saga-set-pov');
+    if (povSelect) {
+        const names = povOptions(ctx());
+        const options = ['<option value=\'auto\'>Current speaker (auto)</option>', '<option value=\'public\'>Public only</option>']
+            .concat(names.map(name => `<option value='${escapeHtml(name)}'>${escapeHtml(name)}</option>`));
+        if (settings.pov !== 'auto' && settings.pov !== 'public' && !names.includes(settings.pov)) {
+            options.push(`<option value='${escapeHtml(settings.pov)}'>${escapeHtml(settings.pov)}</option>`);
+        }
+        povSelect.innerHTML = options.join('');
+        povSelect.value = settings.pov;
+    }
+    const status = panel.querySelector('#saga-set-status');
+    if (status) {
+        if (state.lastError) status.textContent = `Last error: ${truncate(state.lastError, 220)}`;
+        else if (view.status) status.textContent = view.status;
+        else status.textContent = `${state.cards.filter(card => !card.archived).length} memories · ${state.arcs.filter(arc => !arc.archived).length} chapters · ${pendingCount()} messages pending`;
+    }
+    const scanButton = panel.querySelector('#saga-set-scan');
+    if (scanButton) {
+        scanButton.textContent = view.busy ? 'Stop' : 'Scan new';
+        scanButton.disabled = false;
+    }
+    const scanAllButton = panel.querySelector('#saga-set-scan-all');
+    if (scanAllButton) scanAllButton.disabled = view.busy;
+}
+
+const SETTING_IDS = {
+    'saga-set-enabled': 'enabled',
+    'saga-set-auto': 'auto',
+    'saga-set-profile': 'profileId',
+    'saga-set-auto-every': 'autoEvery',
+    'saga-set-arc-every': 'arcEvery',
+    'saga-set-batch': 'batchSize',
+    'saga-set-recent': 'recentTurns',
+    'saga-set-budget': 'maxInjectTokens',
+    'saga-set-arc-pct': 'arcBudgetPct',
+    'saga-set-cards': 'maxCards',
+    'saga-set-min-importance': 'minImportance',
+    'saga-set-depth': 'depth',
+    'saga-set-approve': 'autoApprove',
+    'saga-set-cross': 'crossChat',
+    'saga-set-pov': 'pov',
+};
+
+function setSetting(key, value) {
+    settings = normalizeSettings({ ...settings, [key]: value });
+    if (key === 'pov') view.pov = settings.pov;
+    persistSettings();
+    if (key === 'crossChat') refreshVault();
+    updatePrompt();
+    renderSettings();
+    renderOverlay();
+}
+
+function bindSettings() {
+    const panel = document.getElementById('saga-settings');
+    if (!panel || panel.dataset.bound === '1') return;
+    panel.dataset.bound = '1';
+    panel.addEventListener('change', event => {
+        const key = SETTING_IDS[event.target.id];
+        if (!key) return;
+        const value = event.target.type === 'checkbox' ? event.target.checked
+            : event.target.type === 'number' ? Number(event.target.value)
+                : event.target.value;
+        setSetting(key, value);
+    });
+    panel.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.id === 'saga-set-scan') {
+            if (runBusy) stopRun(); else processNext({ manual: true });
+        } else if (button.id === 'saga-set-scan-all') {
+            scanAll();
+        } else if (button.id === 'saga-set-rebuild') {
+            rebuildState();
+        } else if (button.id === 'saga-set-export') {
+            exportState();
+        } else if (button.id === 'saga-set-import') {
+            panel.querySelector('#saga-set-file')?.click();
+        } else if (button.id === 'saga-set-clear') {
+            clearState();
+        }
+    });
+    panel.querySelector('#saga-set-file')?.addEventListener('change', event => {
+        const file = event.target.files?.[0];
+        if (file) importFile(file);
+        event.target.value = '';
+    });
+}
+
+function mountSettings() {
+    if (document.getElementById('saga-settings')) {
+        renderSettings();
+        return;
+    }
+    const container = document.getElementById('extensions_settings2');
+    if (!container) return;
+    fetch(new URL('./settings.html', import.meta.url))
+        .then(response => {
+            if (!response.ok) throw new Error(`settings.html: ${response.status}`);
+            return response.text();
+        })
+        .then(html => {
+            if (document.getElementById('saga-settings')) return;
+            container.insertAdjacentHTML('beforeend', html);
+            bindSettings();
+            renderSettings();
+        })
+        .catch(error => console.warn(LOG, 'could not mount settings', error));
+}
+
+function openExtensionSettings() {
+    document.getElementById('extensions-settings-button')?.click();
+    setTimeout(() => document.getElementById('saga-settings')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200);
+}
+
+function ensureLauncher() {
+    if (document.getElementById('saga-launcher')) return true;
+    const holder = document.getElementById('rightNavHolder');
+    if (!holder) return false;
+    const button = document.createElement('div');
+    button.id = 'saga-launcher';
+    button.className = 'drawer';
+    button.title = 'Saga — story memory';
+    button.setAttribute('role', 'button');
+    button.setAttribute('tabindex', '0');
+    button.setAttribute('aria-label', 'Open Saga story memory');
+    const toggle = document.createElement('div');
+    toggle.className = 'drawer-toggle';
+    const icon = document.createElement('div');
+    icon.className = 'drawer-icon fa-solid fa-book-open fa-fw closedIcon';
+    icon.title = 'Open Saga story memory';
+    toggle.append(icon);
+    button.append(toggle);
+    button.addEventListener('click', () => { view.open = true; view.tab = 'memories'; renderOverlay(); });
+    button.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            view.open = true;
+            view.tab = 'memories';
+            renderOverlay();
+        }
+    });
+    holder.insertAdjacentElement('afterend', button);
+    return true;
+}
+
+function jumpToMessage(index) {
+    const number = Number(index);
+    if (!Number.isFinite(number)) return;
+    view.open = false;
+    renderOverlay();
+    setTimeout(() => {
+        const message = document.querySelector(`#chat .mes[mesid='${number}']`);
+        if (!message) {
+            notify(`Message ${number + 1} is not loaded in the chat.`, 'warning');
+            return;
+        }
+        message.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        message.classList.add('saga-highlight');
+        setTimeout(() => message.classList.remove('saga-highlight'), 1800);
+    }, 30);
+}
+
+function cardById(id) {
+    return state.cards.find(card => card.id === id) || null;
+}
+
+function saveEditor(form) {
+    const data = new FormData(form);
+    const id = view.editing;
+    const title = safeStr(data.get('title'));
+    const text = safeStr(data.get('text'));
+    if (!title || !text) return;
+    const kind = safeStr(data.get('kind')) || 'event';
+    const audience = kind === 'secret' || kind === 'knowledge' ? 'private' : (safeStr(data.get('audience')) === 'private' ? 'private' : 'public');
+    const shared = {
+        title,
+        text,
+        kind,
+        status: safeStr(data.get('status')) || 'active',
+        audience,
+        importance: Number(data.get('importance')) || 2,
+        expiration: safeStr(data.get('expiration')),
+        knowers: splitNames(data.get('knowers')),
+        secretsFrom: splitNames(data.get('secretsFrom')),
+        keywords: splitNames(data.get('keywords')),
+        pinned: data.get('pinned') === 'on',
+        updatedAt: nowIso(),
+    };
+    if (id === 'new') {
+        const card = normalizeCard({
+            ...shared,
+            source: 'manual',
+            confidence: 1,
+            review: 'edited',
+            evidence: [],
+            status: shared.status || 'active',
+        });
+        state.cards.push(card);
+    } else {
+        const card = cardById(id);
+        if (!card) return;
+        const status = shared.status || 'active';
+        if (status === 'active' && card.supersededBy) {
+            const replacement = cardById(card.supersededBy);
+            if (replacement) replacement.supersedes = replacement.supersedes.filter(other => other !== card.id);
+            card.supersededBy = '';
+        }
+        Object.assign(card, shared, {
+            stale: false,
+            review: 'edited',
+            status,
+        });
+    }
+    view.editing = null;
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify('Memory saved.', 'success');
+}
+
+function splitNames(value) {
+    return safeStr(value).split(',').map(item => item.trim()).filter(Boolean);
+}
+
+function editArc(id) {
+    const arc = state.arcs.find(item => item.id === id);
+    if (!arc) return;
+    const text = globalThis.prompt?.('Edit the chapter recap:', arc.text);
+    if (text === null || text === undefined) return;
+    const next = safeStr(text);
+    if (!next) return;
+    arc.text = next;
+    arc.tokens = estimateTokens(next);
+    arc.review = 'edited';
+    arc.stale = false;
+    arc.updatedAt = nowIso();
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+}
+
+function clearState() {
+    if (!globalThis.confirm?.('Clear all Saga memories and chapters for this chat? Export first if you want a backup.')) return;
+    state = normalizeState({});
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify('Saga cleared for this chat.', 'success');
+}
+
+function rebuildState() {
+    if (runBusy) return;
+    if (!globalThis.confirm?.('Rebuild this chat from scratch? Existing Saga memories and chapters will be replaced.')) return;
+    state = normalizeState({});
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    scanAll();
+}
+
+function onRootClick(event) {
+    const target = event.target;
+    const tab = target.closest('[data-tab]');
+    if (tab) {
+        view.tab = tab.dataset.tab;
+        view.editing = null;
+        renderOverlay();
+        return;
+    }
+    const kindChip = target.closest('.saga-kind-chip[data-kind]');
+    if (kindChip) {
+        view.kind = kindChip.dataset.kind;
+        renderOverlay();
+        return;
+    }
+    const actionEl = target.closest('[data-action]');
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+    const id = actionEl.dataset.id;
+    if (action === 'close') {
+        view.open = false;
+        view.editing = null;
+        renderOverlay();
+    } else if (action === 'scan') {
+        if (runBusy) stopRun(); else processNext({ manual: true });
+    } else if (action === 'jump') {
+        jumpToMessage(actionEl.dataset.message);
+    } else if (action === 'edit') {
+        view.editing = id;
+        renderOverlay();
+    } else if (action === 'add') {
+        view.editing = 'new';
+        renderOverlay();
+    } else if (action === 'editor-cancel') {
+        view.editing = null;
+        renderOverlay();
+    } else if (action === 'pin') {
+        const card = cardById(id);
+        if (!card) return;
+        card.pinned = !card.pinned;
+        card.updatedAt = nowIso();
+        saveState();
+        updatePrompt();
+        renderOverlay();
+    } else if (action === 'approve') {
+        const card = cardById(id);
+        if (!card) return;
+        card.review = 'auto';
+        card.stale = false;
+        card.updatedAt = nowIso();
+        saveState();
+        updatePrompt();
+        renderOverlay();
+    } else if (action === 'approve-all') {
+        let count = 0;
+        for (const card of state.cards) {
+            if (card.review === 'new' && !card.stale) {
+                card.review = 'auto';
+                card.updatedAt = nowIso();
+                count += 1;
+            }
+        }
+        saveState();
+        updatePrompt();
+        renderOverlay();
+        notify(`${count} draft${count === 1 ? '' : 's'} approved.`, 'success');
+    } else if (action === 'archive') {
+        const card = cardById(id);
+        if (!card) return;
+        card.archived = true;
+        card.updatedAt = nowIso();
+        saveState();
+        updatePrompt();
+        renderOverlay();
+    } else if (action === 'promote') {
+        if (!settings.crossChat) {
+            notify('Enable cross-chat memories in Saga settings first.', 'warning');
+            return;
+        }
+        const result = promoteCard(state, ctx(), id, settings);
+        if (!result.ok) {
+            notify(result.error, 'warning');
+            return;
+        }
+        saveState();
+        refreshVault();
+        updatePrompt();
+        renderOverlay();
+        renderSettings();
+        notify(`Promoted to ${result.label} cross-chat memory.`, 'success');
+    } else if (action === 'arc-edit') {
+        editArc(id);
+    } else if (action === 'arc-archive') {
+        const arc = state.arcs.find(item => item.id === id);
+        if (!arc) return;
+        arc.archived = true;
+        arc.updatedAt = nowIso();
+        saveState();
+        updatePrompt();
+        renderOverlay();
+    } else if (action === 'refresh-recall') {
+        updatePrompt();
+        renderOverlay();
+    } else if (action === 'open-settings') {
+        view.open = false;
+        renderOverlay();
+        openExtensionSettings();
+    } else if (action === 'export') {
+        exportState();
+    } else if (action === 'import') {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'application/json,.json';
+        input.addEventListener('change', () => {
+            const file = input.files?.[0];
+            if (file) importFile(file);
+        });
+        input.click();
+    }
+}
+
+function onRootChange(event) {
+    if (event.target.id === 'saga-kind') {
+        view.kind = event.target.value;
+        renderOverlay();
+    } else if (event.target.id === 'saga-filter') {
+        view.filter = event.target.value;
+        renderOverlay();
+    } else if (event.target.id === 'saga-pov') {
+        view.pov = event.target.value;
+        updatePrompt();
+        renderOverlay();
+    }
+}
+
+function onRootInput(event) {
+    if (event.target.id === 'saga-search') {
+        view.query = event.target.value;
+        renderOverlay();
+    }
+}
+
+function onRootSubmit(event) {
+    if (event.target.matches('[data-saga-form=editor]')) {
+        event.preventDefault();
+        saveEditor(event.target);
+    }
+}
+
+function onMessageChanged(index, reason) {
+    const number = Number(index);
+    if (!Number.isFinite(number)) return;
+    const count = markMessageChanged(state, number);
+    saveState();
+    updatePrompt();
+    if (count) {
+        view.status = `${count} record${count === 1 ? '' : 's'} marked stale after a message ${reason}.`;
+        renderOverlay();
+        renderSettings();
+    }
+}
+
+function onMessageDeleted(index) {
+    const number = Number(index);
+    if (!Number.isFinite(number)) return;
+    const result = handleMessageDeleted(state, number);
+    saveState();
+    updatePrompt();
+    view.status = `Message deleted: ${result.cards} memories and ${result.arcs} chapters need review.`;
+    renderOverlay();
+    renderSettings();
+}
+
+function onChatChanged() {
+    loadSettings();
+    ensureLauncher();
+    loadChat();
+}
+
+function bindEvents() {
+    const c = ctx();
+    if (!c.eventSource) return;
+    c.eventSource.on(c.eventTypes.APP_READY, () => {
+        loadSettings();
+        ensureLauncher();
+        mountSettings();
+        loadChat();
+    });
+    c.eventSource.on(c.eventTypes.EXTENSION_SETTINGS_LOADED, () => {
+        loadSettings();
+        renderSettings();
+        updatePrompt();
+    });
+    c.eventSource.on(c.eventTypes.CHAT_CHANGED, onChatChanged);
+    c.eventSource.on(c.eventTypes.CHAT_LOADED, () => setTimeout(onChatChanged, 0));
+    c.eventSource.on(c.eventTypes.GENERATION_ENDED, () => {
+        autoChain = 0;
+        scheduleAuto();
+    });
+    c.eventSource.on(c.eventTypes.MESSAGE_EDITED, index => onMessageChanged(index, 'edited'));
+    c.eventSource.on(c.eventTypes.MESSAGE_SWIPED, index => onMessageChanged(index, 'swiped'));
+    c.eventSource.on(c.eventTypes.MESSAGE_DELETED, index => onMessageDeleted(index));
+    c.eventSource.on(c.eventTypes.GROUP_UPDATED, () => {
+        view.povNames = povOptions(ctx());
+        refreshVault();
+        updatePrompt();
+        renderOverlay();
+        renderSettings();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !view.open) return;
+        if (view.editing) {
+            view.editing = null;
+            renderOverlay();
+            return;
+        }
+        view.open = false;
+        renderOverlay();
+    });
+}
+
+function init() {
+    if (booted) return;
+    booted = true;
+    loadSettings();
+    ensureRoot();
+    if (!ensureLauncher()) {
+        console.warn(LOG, 'right navigation holder is not ready');
+        setTimeout(() => ensureLauncher(), 2000);
+    }
+    mountSettings();
+    loadChat();
+    bindEvents();
+    globalThis.Saga = {
+        open: (tab = 'memories') => { view.open = true; view.tab = tab === 'story' ? 'memories' : tab; renderOverlay(); },
+        close: () => { view.open = false; renderOverlay(); },
+        refresh: () => { loadSettings(); loadChat(); },
+        scan: () => processNext({ manual: true }),
+        scanAll,
+        export: exportState,
+        import: importData,
+        getState: () => structuredClone(state),
+        getSettings: () => structuredClone(settings),
+        getInjection: () => structuredClone(injection),
+    };
+    console.log(LOG, 'ready');
+}
+
+jQuery(async () => {
+    const c = ctx();
+    c.eventSource?.on(c.eventTypes.APP_READY, init);
+    if (document.getElementById('sheld')) init();
+});
+
