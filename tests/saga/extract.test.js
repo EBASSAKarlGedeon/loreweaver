@@ -235,6 +235,13 @@ test('parseJsonObject repairs literal newlines and trailing commas', () => {
     assert.match(parsed.cards[0].text, /Alice opens/);
 });
 
+test('parseJsonObject repairs a doubled closing quote', () => {
+    const raw = '{"cards":[{"kind":"fact","title":"Bell","text":"Thirteen strokes opens the gate."","importance":3,"evidence":[{"message":3,"quote":"the gate opens"}]}]}';
+    const parsed = parseJsonObject(raw);
+    assert.equal(parsed.cards.length, 1);
+    assert.equal(parsed.cards[0].text, 'Thirteen strokes opens the gate.');
+});
+
 test('repairMessages asks for a compact reply after a truncated response', () => {
     const messages = repairMessages('{"cards":[', { compact: true, kind: 'cards' });
     assert.match(messages[1].content, /at most 3 cards/);
