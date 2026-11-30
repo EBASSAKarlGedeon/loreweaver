@@ -139,6 +139,18 @@ function sectionHead({ eyebrow, title, description, pill }) {
         </header>`;
 }
 
+function kindChips(baseCards, view) {
+    if (!baseCards.length) return '';
+    const counts = new Map(CARD_KINDS.map(kind => [kind, 0]));
+    for (const card of baseCards) counts.set(card.kind, (counts.get(card.kind) || 0) + 1);
+    const kinds = CARD_KINDS.filter(kind => counts.get(kind) || view.kind === kind);
+    const chip = (kind, label, count) => `<button type='button' id='saga-kind-${kind}' class='saga-kind-chip${view.kind === kind ? ' is-active' : ''}' data-kind='${kind}' aria-pressed='${view.kind === kind}' title='Filter by ${escapeHtml(label)}'>`
+        + `<span class='saga-kind-chip-dot' aria-hidden='true'></span><span>${escapeHtml(label)}</span><b>${count}</b></button>`;
+    return `<div class='saga-kind-chips' role='group' aria-label='Filter memories by kind'>
+        ${chip('all', 'All', baseCards.length)}${kinds.map(kind => chip(kind, KIND_LABEL[kind] || kind, counts.get(kind))).join('')}
+    </div>`;
+}
+
 function chaptersView(state) {
     const arcs = [...state.arcs].filter(arc => !arc.archived).sort((a, b) => b.from - a.from);
     const tokens = arcs.reduce((sum, arc) => sum + (Number(arc.tokens) || 0), 0);
@@ -161,6 +173,7 @@ function chaptersView(state) {
 
 function memoriesView(state, view) {
     const cards = filteredCards(state, view);
+    const baseCards = filteredCards(state, { ...view, kind: 'all' });
     const shown = cards.slice(0, 150);
     const kindCount = new Set(cards.map(card => card.kind)).size;
     const head = sectionHead({
@@ -176,6 +189,7 @@ function memoriesView(state, view) {
         ${summaryRow(state)}
         <section class='saga-section saga-memory-section'>
             ${head}
+            ${kindChips(baseCards, view)}
             <div class='saga-toolbar'>
                 <input id='saga-search' class='text_pole' type='search' placeholder='Search memories…' value='${escapeHtml(view.query)}'>
                 <select id='saga-kind' class='text_pole'>${['all', ...CARD_KINDS].map(kind => `<option value='${kind}'${view.kind === kind ? ' selected' : ''}>${kind === 'all' ? 'All kinds' : (KIND_LABEL[kind] || kind)}</option>`).join('')}</select>

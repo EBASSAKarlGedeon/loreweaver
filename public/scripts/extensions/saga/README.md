@@ -26,6 +26,8 @@ The recent tail is not rewritten or hidden. Extraction stops `recentTurns` messa
 
 The overlay has five tabs: **Chapters**, **Memories**, **Review**, **Recall**, and **About**. Chapters are their own chronological view; Memories is the filterable card grid. The two are never stacked in the same scroll column.
 
+Chapters render as a single-column timeline with a quiet rail and one node per chapter. Memories adds a kind-spotlight strip (coloured dot, label, and count for each kind present) that filters the grid with one click. On desktop the search/filter bar stays pinned below the tabs while the cards scroll; on phones it scrolls with the page so the reading area is not crowded.
+
 Every memory kind has a tinted badge in `class="saga-card-badges"`. The colour is decorative reinforcement: the badge always names the kind, and every text/background pair measures at least 5.1:1 against the `#171a1f` panel.
 
 | Kind | Badge | Kind | Badge |

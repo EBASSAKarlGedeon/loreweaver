@@ -393,6 +393,8 @@ function renderOverlay() {
     }
     const previousBody = el.querySelector('.saga-body');
     const scrollTop = previousBody?.scrollTop || 0;
+    const previousChips = el.querySelector('.saga-kind-chips');
+    const chipsLeft = previousChips?.scrollLeft || 0;
     const active = document.activeElement;
     const activeId = active && el.contains(active) ? active.id : '';
     let selectionStart = null;
@@ -416,6 +418,8 @@ function renderOverlay() {
     });
     const body = el.querySelector('.saga-body');
     if (body) body.scrollTop = scrollTop;
+    const chips = el.querySelector('.saga-kind-chips');
+    if (chips) chips.scrollLeft = chipsLeft;
     if (activeId) {
         const next = el.querySelector(`#${activeId}`);
         if (next) {
@@ -740,6 +744,12 @@ function onRootClick(event) {
     if (tab) {
         view.tab = tab.dataset.tab;
         view.editing = null;
+        renderOverlay();
+        return;
+    }
+    const kindChip = target.closest('.saga-kind-chip[data-kind]');
+    if (kindChip) {
+        view.kind = kindChip.dataset.kind;
         renderOverlay();
         return;
     }

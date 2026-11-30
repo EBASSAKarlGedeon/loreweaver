@@ -64,6 +64,18 @@ test('memory kind badges carry a per-kind colour class', () => {
     assert.match(html, /saga-badge--kind-fact/);
 });
 
+test('kind spotlight chips show counts and reflect the active filter', () => {
+    const html = overlayHtml({ state: state(), view: view(), injection: injection(), settings: {} });
+    assert.match(html, /class='saga-kind-chips'/);
+    assert.match(html, /data-kind='all' aria-pressed='true'/);
+    assert.match(html, /data-kind='event' aria-pressed='false'/);
+    assert.match(html, /<b>2<\/b>/);
+
+    const filtered = overlayHtml({ state: state(), view: view({ kind: 'fact' }), injection: injection(), settings: {} });
+    assert.match(filtered, /class='saga-kind-chip is-active' data-kind='fact' aria-pressed='true'/);
+    assert.doesNotMatch(filtered, /The gate opens\./);
+});
+
 test('search and kind filters narrow the card list', () => {
     assert.deepEqual(filteredCards(state(), { query: 'gate' }).map(card => card.id), ['event']);
     assert.deepEqual(filteredCards(state(), { kind: 'fact' }).map(card => card.id), ['draft']);
@@ -106,6 +118,15 @@ test('stylesheet keeps the overlay usable on phones', () => {
 test('every memory kind has its own badge colour', () => {
     const css = readFileSync(new URL('../../public/scripts/extensions/saga/style.css', import.meta.url), 'utf8');
     for (const kind of CARD_KINDS) {
-        assert.match(css, new RegExp(`\\.saga-badge--kind-${kind} \\{`), `missing badge colour for ${kind}`);
+        assert.match(css, new RegExp(`\\.saga-badge--kind-${kind}(?:,|\\s*\\{)`), `missing badge colour for ${kind}`);
     }
+});
+
+test('timeline rail and sticky filter bar are styled', () => {
+    const css = readFileSync(new URL('../../public/scripts/extensions/saga/style.css', import.meta.url), 'utf8');
+    assert.match(css, /\.saga-arcs::before/);
+    assert.match(css, /\.saga-arc::before/);
+    assert.match(css, /\.saga-memory-section \.saga-toolbar \{[^}]*position:\s*sticky/s);
+    assert.match(css, /\.saga-kind-chip\.is-active/);
+    assert.match(css, /\.saga-kind-chip\.is-active:focus-visible\s*\{/);
 });
