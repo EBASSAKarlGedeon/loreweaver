@@ -1,0 +1,68 @@
+<div id='saga-settings' class='saga-settings'>
+    <div class='inline-drawer'>
+        <div class='inline-drawer-toggle inline-drawer-header'>
+            <b>Saga — Story Memory</b>
+            <div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div>
+        </div>
+        <div class='inline-drawer-content'>
+            <label class='saga-setrow saga-setrow--check' for='saga-set-enabled'>
+                <input type='checkbox' id='saga-set-enabled'>
+                <span><b>Active in this chat</b><small>Pause without losing any memories.</small></span>
+            </label>
+
+            <label class='saga-setrow' for='saga-set-profile'>
+                <span class='saga-setlabel'>Summarizer connection profile</span>
+                <select id='saga-set-profile' class='text_pole saga-setselect'></select>
+                <small class='saga-sethint'>Saga uses a separate request, not the roleplay prompt. Follow Active uses the profile selected in the chat bar; it is not forced to a local model.</small>
+            </label>
+
+            <div class='saga-setgrid'>
+                <label class='saga-setrow' for='saga-set-auto-every'><span class='saga-setlabel'>Extract every</span><input type='number' id='saga-set-auto-every' min='2' max='30' step='1' class='text_pole'><small>messages</small></label>
+                <label class='saga-setrow' for='saga-set-arc-every'><span class='saga-setlabel'>Chapter every</span><input type='number' id='saga-set-arc-every' min='4' max='80' step='1' class='text_pole'><small>messages</small></label>
+                <label class='saga-setrow' for='saga-set-batch'><span class='saga-setlabel'>Batch size</span><input type='number' id='saga-set-batch' min='4' max='30' step='1' class='text_pole'><small>messages per call</small></label>
+                <label class='saga-setrow' for='saga-set-budget'><span class='saga-setlabel'>Context budget</span><input type='number' id='saga-set-budget' min='200' max='4000' step='50' class='text_pole'><small>tokens injected</small></label>
+                <label class='saga-setrow' for='saga-set-arc-pct'><span class='saga-setlabel'>Chapter share</span><input type='number' id='saga-set-arc-pct' min='20' max='80' step='5' class='text_pole'><small>% of budget</small></label>
+                <label class='saga-setrow' for='saga-set-cards'><span class='saga-setlabel'>Memory limit</span><input type='number' id='saga-set-cards' min='1' max='24' step='1' class='text_pole'><small>cards per prompt</small></label>
+                <label class='saga-setrow' for='saga-set-recent'><span class='saga-setlabel'>Recent verbatim</span><input type='number' id='saga-set-recent' min='0' max='40' step='1' class='text_pole'><small>turns kept</small></label>
+                <label class='saga-setrow' for='saga-set-depth'><span class='saga-setlabel'>Injection depth</span><input type='number' id='saga-set-depth' min='0' max='20' step='1' class='text_pole'><small>messages from bottom</small></label>
+                <label class='saga-setrow' for='saga-set-min-importance'><span class='saga-setlabel'>Minimum importance</span><input type='number' id='saga-set-min-importance' min='1' max='3' step='1' class='text_pole'><small>1 = fluff, 2 = context, 3 = core</small></label>
+            </div>
+
+            <div class='saga-setgrid'>
+                <label class='saga-setrow saga-setrow--check' for='saga-set-auto'>
+                    <input type='checkbox' id='saga-set-auto'>
+                    <span><b>Automatic</b><small>Read new messages after each generation.</small></span>
+                </label>
+                <label class='saga-setrow saga-setrow--check' for='saga-set-approve'>
+                    <input type='checkbox' id='saga-set-approve'>
+                    <span><b>Auto-approve</b><small>Low-confidence records still go to Review.</small></span>
+                </label>
+                <label class='saga-setrow saga-setrow--check' for='saga-set-cross'>
+                    <input type='checkbox' id='saga-set-cross'>
+                    <span><b>Cross-chat memory</b><small>Include memories explicitly promoted for this character or group.</small></span>
+                </label>
+            </div>
+
+            <label class='saga-setrow' for='saga-set-pov'>
+                <span class='saga-setlabel'>Default point of view</span>
+                <select id='saga-set-pov' class='text_pole saga-setselect'>
+                    <option value='auto'>Current speaker (auto)</option>
+                    <option value='public'>Public only</option>
+                </select>
+                <small class='saga-sethint'>Private memories are only visible to the selected point of view. Auto uses the last character who spoke.</small>
+            </label>
+
+            <div class='saga-setactions'>
+                <button type='button' id='saga-set-scan' class='menu_button'>Scan new</button>
+                <button type='button' id='saga-set-scan-all' class='menu_button'>Scan all</button>
+                <button type='button' id='saga-set-rebuild' class='menu_button'>Rebuild</button>
+                <button type='button' id='saga-set-export' class='menu_button'>Export</button>
+                <button type='button' id='saga-set-import' class='menu_button'>Import</button>
+                <button type='button' id='saga-set-clear' class='menu_button'>Clear</button>
+            </div>
+            <input type='file' id='saga-set-file' accept='application/json,.json' hidden>
+            <small id='saga-set-status' class='saga-setstatus'>Ready.</small>
+            <small class='saga-setnote'>Saga stores chat records in chat metadata and cross-chat records in this browser. Export before moving to another device.</small>
+        </div>
+    </div>
+</div>

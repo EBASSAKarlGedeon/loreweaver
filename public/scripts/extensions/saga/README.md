@@ -1,0 +1,158 @@
+# Saga — Story Memory
+
+A standalone SillyTavern / Loreweaver extension for long-form story memory. It keeps the recent chat verbatim, compresses older story into chapters, and preserves durable facts as typed, evidence-backed memory cards. It is designed for 500+ turn chats, group chats, and private knowledge without requiring an embedding database.
+
+Status: working prototype (`0.1.0`). Chat data is stored per chat; cross-chat promotion is opt-in and stored in browser `localStorage`.
+
+## Install
+
+1. Copy this folder to `SillyTavern/public/scripts/extensions/saga` (or `Loreweaver/public/scripts/extensions/saga`).
+2. Reload the page and enable **Saga — Story Memory** in the extension settings.
+3. Pick a summarizer connection profile. A separate profile is recommended but not required.
+
+Requires SillyTavern client `1.12.12` or newer. No vector database, extra server, or local model is required.
+
+## Three layers
+
+| Layer | What it holds | Where it lives |
+| --- | --- | --- |
+| Recent tail | The last N turns, untouched | The normal chat |
+| Chapters | Public, chronological story-so-far recaps | `chatMetadata.saga.arcs` |
+| Memories | Typed events, facts, promises, threads, knowledge, and preferences | `chatMetadata.saga.cards` |
+
+The recent tail is not rewritten or hidden. Extraction stops `recentTurns` messages before the chat end, so raw chat and generated memory do not compete.
+
+## Memory types
+
+Saga uses a Smart-Memory-style split between durable long-term records and session-level detail.
+
+### Long-term
+
+| Type | Use | Default expiration |
+| --- | --- | --- |
+| `fact` | Established truth about a character, place, item, or setting | permanent |
+| `relationship` | Current state and meaningful history of a bond | permanent |
+| `preference` | What the user demonstrably enjoys: theme, tone, pacing | permanent |
+| `event` | A significant event that must be recalled later | permanent |
+| `decision` | A choice with consequences | permanent |
+| `promise` | A vow, oath, debt, or commitment | permanent |
+| `item` | An object whose ownership or state matters | permanent |
+| `thread` | An unresolved goal, mystery, or plot thread | permanent |
+| `world` | Stable setting lore | permanent |
+| `secret` | Information hidden from named characters | permanent |
+| `knowledge` | What a particular character knows or believes | permanent |
+
+### Session and scene
+
+| Type | Use | Default expiration |
+| --- | --- | --- |
+| `scene` | Current or recently completed scene detail | scene |
+| `revelation` | Something discovered or revealed this session | session |
+| `development` | How a relationship or situation changed | session |
+| `detail` | A specific name, object, or place worth keeping for now | session |
+| `emotion` | An emotional beat tied to the current scene | scene |
+
+`scene` memories age out of retrieval after 32 messages unless pinned. `session` memories stay available for the current chat but are not eligible for cross-chat promotion. Only `permanent` memories can be promoted. This is a durability rule, not silent deletion: the record remains in the Story tab.
+
+## Importance
+
+Importance is deliberately small and editorial:
+
+| Value | Meaning |
+| --- | --- |
+| `1` | Fluff: local color, a small beat, a passing detail |
+| `2` | Context: useful continuity, a normal event, a supporting fact |
+| `3` | Core: identity, a binding promise, a major turn, a secret that changes scenes |
+
+Extraction defaults to `2`. The user can raise or lower importance while editing, and `minImportance` in settings can keep low-value records out of the prompt.
+
+## Lifecycle
+
+1. **Proposed** — extraction creates a card from a bounded transcript window with exact message evidence.
+2. **Reviewed** — low-confidence records, missing knowers, stale records, and high-impact records can wait in Review.
+3. **Active** — eligible for retrieval and injection.
+4. **Superseded** — replaced by a newer record; kept for history and provenance.
+5. **Archived** — intentionally retired, never silently deleted by extraction.
+
+Editing a message, swiping, or deleting marks affected cards and chapters stale. Stale records are excluded from injection until they are edited, approved, or rebuilt. Deleting a message shifts later evidence indices rather than leaving broken links.
+
+## Privacy and point of view
+
+- Public cards can appear in any context.
+- Private cards are visible only when the selected POV is in `knowers` and not in `secretsFrom`.
+- `secret` and `knowledge` cards are forced private.
+- Private cards without a named knower stay out of context and surface in Review.
+- In group chats the POV defaults to the latest assistant speaker and the selector is limited to the current cast.
+
+## Retrieval
+
+No Qdrant or mandatory embeddings. Cards are scored deterministically using:
+
+- lexical BM25-style term overlap,
+- named entities, participants, and locations,
+- recency, importance, pinning, open threads, and promises,
+- access count and durability.
+
+Near-duplicates are diversified. The final block has a hard token budget, stable ordering, and a Recall tab that shows the exact injected text and why each item was chosen. Chapters get a separate budget; oldest chapters are dropped first if space is short.
+
+## Extraction
+
+- One request per batch, default 12 unprocessed messages.
+- Strict JSON, with one repair retry if the model wraps or malforms it.
+- Zero to four cards per window; the model is told to return none when nothing durable happened.
+- Evidence must point at an absolute message index and quote that message. A card with no exact quote is capped and sent to Review; one exact quote is enough to auto-approve mixed evidence.
+- A separate chapter rollup runs every 12 processed messages using cards plus transcript excerpts.
+- The selected connection profile is used for both calls; no local model is required.
+
+## Settings and data
+
+- Settings live in `extensionSettings.saga`.
+- Chat state lives in `chatMetadata.saga`.
+- Cross-chat cards live under `saga:v1:<scope>:<owner>` in `localStorage`.
+- Export/import covers chats and the cross-chat vault; import validates and normalizes records.
+- `Clear` removes only the current chat's Saga state.
+- Mobile-safe full-screen overlay; desktop uses a fixed panel.
+
+## Development
+
+```powershell
+npm run test:saga
+npx eslint "public/scripts/extensions/saga/**/*.js"
+```
+
+Key modules:
+
+- `src/schema.js` — storage contract, memory types, expiration, privacy.
+- `src/store.js` — chat metadata, dedupe, supersession, cross-chat vault.
+- `src/prompt.js` — extraction and chapter prompts.
+- `src/extract.js` — JSON validation, evidence rules, windows.
+- `src/retrieval.js` — deterministic scoring and selection.
+- `src/context.js` — POV resolution, budgets, injection block.
+- `src/ui/overlay.js` — Story, Review, Recall, About, editor.
+- `index.js` — event wiring, settings, transport, auto-run, import/export.
+
+## Plan
+
+Done:
+
+- [x] Three-layer state and evidence-backed cards.
+- [x] Typed memory model with long-term, session, and scene durability.
+- [x] Three-level importance and expiration-aware retrieval.
+- [x] POV/secret filtering for group chats.
+- [x] Automatic extraction, chapter rollups, review queue, and manual editing.
+- [x] Deterministic retrieval, hard token budget, and exact Recall preview.
+- [x] Cross-chat promotion limited to permanent memories.
+- [x] Edit/delete/stale handling.
+
+Next:
+
+- [ ] Storage compaction and a practical card cap for very long chats.
+- [ ] Optional embedding hook behind the deterministic retrieval path.
+- [ ] Scene grouping so a chapter can reference its scene cards.
+- [ ] Bulk review tools and a rejected-record view.
+- [ ] More end-to-end tests against long, branch-heavy group chats.
+- [ ] Loreweaver-native memory integration after the extension stabilizes.
+
+## Design rule
+
+Saga does not silently rewrite the story. Generated memory is a proposal with provenance; the user can inspect, edit, pin, archive, promote, or reject it. Retrieval must always work without a vector database, and the exact injected context must always be visible.
