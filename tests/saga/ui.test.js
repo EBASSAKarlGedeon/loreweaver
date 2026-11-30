@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { editorHtml, filteredCards, overlayHtml } from '../../public/scripts/extensions/saga/src/ui/overlay.js';
-import { normalizeCard, normalizeState } from '../../public/scripts/extensions/saga/src/schema.js';
+import { CARD_KINDS, normalizeCard, normalizeState } from '../../public/scripts/extensions/saga/src/schema.js';
 
 function state() {
     return normalizeState({
@@ -22,7 +22,7 @@ function state() {
 
 function view(overrides = {}) {
     return {
-        tab: 'story', query: '', kind: 'all', filter: 'live', pov: 'auto', povNames: ['Alice', 'Bob'],
+        tab: 'memories', query: '', kind: 'all', filter: 'live', pov: 'auto', povNames: ['Alice', 'Bob'],
         busy: false, editing: null, status: '', ...overrides,
     };
 }
@@ -36,13 +36,32 @@ function injection() {
     };
 }
 
-test('story tab shows chapters, cards, and tab counts', () => {
-    const html = overlayHtml({ state: state(), view: view(), injection: injection(), settings: {}, owner: { label: 'Alice' }, profileLabel: 'Nemotron' });
-    assert.match(html, /data-tab='story'/);
-    assert.match(html, /data-tab='review'/);
-    assert.match(html, /Arrival/);
+test('chapters and memories render as separate tabs', () => {
+    const memories = overlayHtml({ state: state(), view: view(), injection: injection(), settings: {}, owner: { label: 'Alice' }, profileLabel: 'Nemotron' });
+    assert.match(memories, /data-tab='chapters'/);
+    assert.match(memories, /data-tab='memories'/);
+    assert.match(memories, /data-tab='review'/);
+    assert.match(memories, /The gate opens\./);
+    assert.doesNotMatch(memories, /They arrived\./);
+    assert.match(memories, /data-action='close'/);
+
+    const chapters = overlayHtml({ state: state(), view: view({ tab: 'chapters' }), injection: injection(), settings: {} });
+    assert.match(chapters, /They arrived\./);
+    assert.match(chapters, /Chapters<\/h3>/);
+    assert.doesNotMatch(chapters, /The gate opens\./);
+});
+
+test('legacy story tab falls back to the memories view', () => {
+    const html = overlayHtml({ state: state(), view: view({ tab: 'story' }), injection: injection(), settings: {} });
+    assert.match(html, /class='saga-tab is-active' data-tab='memories'/);
     assert.match(html, /The gate opens\./);
-    assert.match(html, /data-action='close'/);
+    assert.doesNotMatch(html, /They arrived\./);
+});
+
+test('memory kind badges carry a per-kind colour class', () => {
+    const html = overlayHtml({ state: state(), view: view(), injection: injection(), settings: {} });
+    assert.match(html, /saga-badge--kind-event/);
+    assert.match(html, /saga-badge--kind-fact/);
 });
 
 test('search and kind filters narrow the card list', () => {
@@ -82,4 +101,11 @@ test('stylesheet keeps the overlay usable on phones', () => {
     assert.match(css, /100dvh/);
     assert.match(css, /@media/);
     assert.match(css, /overflow-x:\s*auto/);
+});
+
+test('every memory kind has its own badge colour', () => {
+    const css = readFileSync(new URL('../../public/scripts/extensions/saga/style.css', import.meta.url), 'utf8');
+    for (const kind of CARD_KINDS) {
+        assert.match(css, new RegExp(`\\.saga-badge--kind-${kind} \\{`), `missing badge colour for ${kind}`);
+    }
 });

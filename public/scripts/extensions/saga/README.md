@@ -22,6 +22,25 @@ Requires SillyTavern client `1.12.12` or newer. No vector database, extra server
 
 The recent tail is not rewritten or hidden. Extraction stops `recentTurns` messages before the chat end, so raw chat and generated memory do not compete.
 
+## Interface
+
+The overlay has five tabs: **Chapters**, **Memories**, **Review**, **Recall**, and **About**. Chapters are their own chronological view; Memories is the filterable card grid. The two are never stacked in the same scroll column.
+
+Every memory kind has a tinted badge in `class="saga-card-badges"`. The colour is decorative reinforcement: the badge always names the kind, and every text/background pair measures at least 5.1:1 against the `#171a1f` panel.
+
+| Kind | Badge | Kind | Badge |
+| --- | --- | --- | --- |
+| event | `#e88b7a` | world | `#75c7b0` |
+| decision | `#e0b15e` | secret | `#d98bc4` |
+| promise | `#d6b36a` | knowledge | `#8fb4e6` |
+| relationship | `#e3a0bd` | emotion | `#f08ca6` |
+| fact | `#7fc8d8` | scene | `#9cc98a` |
+| preference | `#b5a4e8` | revelation | `#b79ce8` |
+| item | `#e2a56f` | development | `#85c9ae` |
+| thread | `#79b8e8` | detail | `#a9b6c8` |
+
+State badges (Review, Private, Pinned, Stale, Scene-bound, Open) stay neutral or semantic so they never compete with the kind colour.
+
 ## Memory types
 
 Saga uses a Smart-Memory-style split between durable long-term records and session-level detail.
@@ -52,7 +71,7 @@ Saga uses a Smart-Memory-style split between durable long-term records and sessi
 | `detail` | A specific name, object, or place worth keeping for now | session |
 | `emotion` | An emotional beat tied to the current scene | scene |
 
-`scene` memories age out of retrieval after 32 messages unless pinned. `session` memories stay available for the current chat but are not eligible for cross-chat promotion. Only `permanent` memories can be promoted. This is a durability rule, not silent deletion: the record remains in the Story tab.
+`scene` memories age out of retrieval after 32 messages unless pinned. `session` memories stay available for the current chat but are not eligible for cross-chat promotion. Only `permanent` memories can be promoted. This is a durability rule, not silent deletion: the record remains in the **Memories** tab.
 
 ## Importance
 
@@ -128,7 +147,7 @@ Key modules:
 - `src/extract.js` — JSON validation, evidence rules, windows.
 - `src/retrieval.js` — deterministic scoring and selection.
 - `src/context.js` — POV resolution, budgets, injection block.
-- `src/ui/overlay.js` — Story, Review, Recall, About, editor.
+- `src/ui/overlay.js` — Chapters, Memories, Review, Recall, About, editor.
 - `index.js` — event wiring, settings, transport, auto-run, import/export.
 
 ## Plan

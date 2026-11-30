@@ -30,7 +30,7 @@ let autoChain = 0;
 let abortController = null;
 const view = {
     open: false,
-    tab: 'story',
+    tab: 'memories',
     query: '',
     kind: 'all',
     filter: 'all',
@@ -602,12 +602,12 @@ function ensureLauncher() {
     icon.title = 'Open Saga story memory';
     toggle.append(icon);
     button.append(toggle);
-    button.addEventListener('click', () => { view.open = true; view.tab = 'story'; renderOverlay(); });
+    button.addEventListener('click', () => { view.open = true; view.tab = 'memories'; renderOverlay(); });
     button.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             view.open = true;
-            view.tab = 'story';
+            view.tab = 'memories';
             renderOverlay();
         }
     });
@@ -962,7 +962,7 @@ function init() {
     loadChat();
     bindEvents();
     globalThis.Saga = {
-        open: (tab = 'story') => { view.open = true; view.tab = tab; renderOverlay(); },
+        open: (tab = 'memories') => { view.open = true; view.tab = tab === 'story' ? 'memories' : tab; renderOverlay(); },
         close: () => { view.open = false; renderOverlay(); },
         refresh: () => { loadSettings(); loadChat(); },
         scan: () => processNext({ manual: true }),

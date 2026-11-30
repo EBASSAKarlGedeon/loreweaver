@@ -5,7 +5,8 @@ import { CARD_KINDS, CARD_STATUS, EXPIRATIONS, KIND_EXPIRATION } from '../schema
 import { escapeHtml, formatRange, truncate } from '../util.js';
 
 const TABS = [
-    { id: 'story', label: 'Story' },
+    { id: 'chapters', label: 'Chapters' },
+    { id: 'memories', label: 'Memories' },
     { id: 'review', label: 'Review' },
     { id: 'recall', label: 'Recall' },
     { id: 'about', label: 'About' },
@@ -30,13 +31,13 @@ function importance(value) {
 }
 
 function cardBadges(card) {
-    const out = [badge(KIND_LABEL[card.kind] || card.kind)];
+    const out = [badge(KIND_LABEL[card.kind] || card.kind, `kind-${card.kind}`)];
     if (card.pinned) out.push(badge('Pinned', 'pin'));
     if (card.review === 'new') out.push(badge('Review', 'warn'));
     if (card.stale) out.push(badge('Stale', 'bad'));
     if (card.archived) out.push(badge('Archived', 'muted'));
     if (card.audience === 'private') out.push(badge('Private', 'private'));
-    if (card.expiration && card.expiration !== 'permanent') out.push(badge(card.expiration === 'scene' ? 'Scene' : 'Session', 'muted'));
+    if (card.expiration && card.expiration !== 'permanent') out.push(badge(card.expiration === 'scene' ? 'Scene-bound' : 'Session-bound', 'muted'));
     if (card.status === 'open') out.push(badge('Open', 'open'));
     if (card.status === 'resolved') out.push(badge('Resolved', 'muted'));
     if (card.status === 'superseded') out.push(badge('Superseded', 'muted'));
@@ -114,10 +115,7 @@ export function filteredCards(state, view) {
         .sort((a, b) => (b.from - a.from) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
-function storyView(state, view) {
-    const cards = filteredCards(state, view);
-    const shown = cards.slice(0, 150);
-    const arcs = [...state.arcs].filter(arc => !arc.archived).sort((a, b) => b.from - a.from);
+function summaryRow(state) {
     const newCount = state.cards.filter(card => !card.archived && card.review === 'new').length;
     const staleCount = state.cards.filter(card => !card.archived && card.stale).length;
     return `
@@ -126,17 +124,65 @@ function storyView(state, view) {
             <span><strong>${state.arcs.filter(arc => !arc.archived && !arc.stale).length}</strong> chapters</span>
             <span><strong>${newCount}</strong> to review</span>
             <span><strong>${staleCount}</strong> stale</span>
-        </div>
-        <div class='saga-toolbar'>
-            <input id='saga-search' class='text_pole' type='search' placeholder='Search memories…' value='${escapeHtml(view.query)}'>
-            <select id='saga-kind' class='text_pole'>${['all', ...CARD_KINDS].map(kind => `<option value='${kind}'${view.kind === kind ? ' selected' : ''}>${kind === 'all' ? 'All kinds' : (KIND_LABEL[kind] || kind)}</option>`).join('')}</select>
-            <select id='saga-filter' class='text_pole'>${[['all', 'All'], ['new', 'Review'], ['stale', 'Stale'], ['pinned', 'Pinned'], ['open', 'Open'], ['private', 'Private'], ['archived', 'Archived']].map(([value, label]) => `<option value='${value}'${view.filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
-            <button type='button' data-action='add'>Add memory</button>
-        </div>
-        ${arcs.length ? `<section class='saga-arcs'><h3>Chapters</h3>${arcs.map(arcHtml).join('')}</section>` : ''}
-        <section class='saga-cards'>
-            <h3>Memories${cards.length > shown.length ? ` <span class='saga-muted'>showing ${shown.length} of ${cards.length}</span>` : ''}</h3>
-            ${shown.length ? shown.map(card => cardHtml(card)).join('') : '<p class=\'saga-empty\'>No memories match this view. Saga records events, promises, facts, open threads, and private knowledge as the chat moves.</p>'}
+        </div>`;
+}
+
+function sectionHead({ eyebrow, title, description, pill }) {
+    return `
+        <header class='saga-section-head'>
+            <div>
+                <p class='saga-eyebrow'>${escapeHtml(eyebrow)}</p>
+                <h3>${escapeHtml(title)}</h3>
+                <p class='saga-section-copy'>${escapeHtml(description)}</p>
+            </div>
+            <span class='saga-pill'>${escapeHtml(pill)}</span>
+        </header>`;
+}
+
+function chaptersView(state) {
+    const arcs = [...state.arcs].filter(arc => !arc.archived).sort((a, b) => b.from - a.from);
+    const tokens = arcs.reduce((sum, arc) => sum + (Number(arc.tokens) || 0), 0);
+    const head = sectionHead({
+        eyebrow: 'Public chronology',
+        title: 'Chapters',
+        description: 'Rolling summaries of what the chat has already established. Chapters are public, chronological, and safe to recall in any scene.',
+        pill: `${arcs.length} chapters · ${tokens} tok`,
+    });
+    const empty = state.arcs.length
+        ? 'No active chapters. Archived chapters stay in the vault.'
+        : 'No chapters yet. Scan a few messages and Saga will close the first chapter.';
+    return `
+        ${summaryRow(state)}
+        <section class='saga-section saga-chapter-section'>
+            ${head}
+            ${arcs.length ? `<div class='saga-arcs'>${arcs.map(arcHtml).join('')}</div>` : `<p class='saga-empty'>${empty}</p>`}
+        </section>`;
+}
+
+function memoriesView(state, view) {
+    const cards = filteredCards(state, view);
+    const shown = cards.slice(0, 150);
+    const kindCount = new Set(cards.map(card => card.kind)).size;
+    const head = sectionHead({
+        eyebrow: 'Typed record',
+        title: 'Memories',
+        description: 'Evidence-backed events, facts, promises, threads, and private knowledge. Filter by kind or review state; each card is editable.',
+        pill: cards.length > shown.length ? `showing ${shown.length} of ${cards.length}` : `${kindCount} of 16 kinds`,
+    });
+    const empty = state.cards.some(card => !card.archived)
+        ? 'No memories match these filters. Try All kinds, or clear the search.'
+        : 'No memories yet. Scan the chat to capture events, promises, facts, and private knowledge as the story moves.';
+    return `
+        ${summaryRow(state)}
+        <section class='saga-section saga-memory-section'>
+            ${head}
+            <div class='saga-toolbar'>
+                <input id='saga-search' class='text_pole' type='search' placeholder='Search memories…' value='${escapeHtml(view.query)}'>
+                <select id='saga-kind' class='text_pole'>${['all', ...CARD_KINDS].map(kind => `<option value='${kind}'${view.kind === kind ? ' selected' : ''}>${kind === 'all' ? 'All kinds' : (KIND_LABEL[kind] || kind)}</option>`).join('')}</select>
+                <select id='saga-filter' class='text_pole'>${[['all', 'All'], ['new', 'Review'], ['stale', 'Stale'], ['pinned', 'Pinned'], ['open', 'Open'], ['private', 'Private'], ['archived', 'Archived']].map(([value, label]) => `<option value='${value}'${view.filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
+                <button type='button' data-action='add'>Add memory</button>
+            </div>
+            ${shown.length ? `<div class='saga-cards'>${shown.map(card => cardHtml(card)).join('')}</div>` : `<p class='saga-empty'>${empty}</p>`}
         </section>`;
 }
 
@@ -149,7 +195,7 @@ function reviewView(state) {
     return `
         <div class='saga-summary-row'><span><strong>${cards.length}</strong> needing attention</span></div>
         <p class='saga-help'>Extraction runs automatically. These are the records that were uncertain, changed after an edit, or need a name before they can be recalled safely.</p>
-        ${cards.length ? `<div class='saga-toolbar'><button type='button' data-action='approve-all'>Approve all clean drafts</button></div>${cards.map(card => cardHtml(card)).join('')}` : '<p class=\'saga-empty\'>Nothing needs review. The story memory is current.</p>'}`;
+        ${cards.length ? `<div class='saga-toolbar'><button type='button' data-action='approve-all'>Approve all clean drafts</button></div><div class='saga-cards saga-review-cards'>${cards.map(card => cardHtml(card)).join('')}</div>` : '<p class=\'saga-empty\'>Nothing needs review. The story memory is current.</p>'}`;
 }
 
 function recallView(state, view, injection) {
@@ -192,26 +238,29 @@ function aboutView(state, settings, owner) {
 }
 
 export function overlayHtml({ state, view, injection, settings, owner, profileLabel }) {
-    const body = view.tab === 'review'
-        ? reviewView(state)
-        : view.tab === 'recall'
-            ? recallView(state, view, injection)
-            : view.tab === 'about'
-                ? aboutView(state, settings, owner)
-                : storyView(state, view);
+    const activeTab = view.tab === 'story' ? 'memories' : view.tab;
+    const body = activeTab === 'chapters'
+        ? chaptersView(state)
+        : activeTab === 'review'
+            ? reviewView(state)
+            : activeTab === 'recall'
+                ? recallView(state, view, injection)
+                : activeTab === 'about'
+                    ? aboutView(state, settings, owner)
+                    : memoriesView(state, view);
     const reviewCount = reviewCards(state).length;
     return `
         <div class='saga-scrim' data-action='close'></div>
         <div class='saga-panel' role='dialog' aria-modal='true' aria-label='Saga story memory'>
             <header class='saga-head'>
-                <div class='saga-brand'><span class='saga-mark'>S</span><div><strong>Saga</strong><small>Story memory${owner ? ` · ${escapeHtml(owner.label)}` : ''}</small></div></div>
+                <div class='saga-brand'><span class='saga-mark'>S</span><div><strong>Saga</strong><small>${owner ? `<span class='saga-brand-prefix'>Story memory · </span>${escapeHtml(owner.label)}` : 'Story memory'}</small></div></div>
                 <div class='saga-head-actions'>
                     <button type='button' data-action='scan' title='Process new messages'>${view.busy ? 'Working…' : 'Scan new'}</button>
                     <button type='button' data-action='close' aria-label='Close'>✕</button>
                 </div>
             </header>
             <nav class='saga-tabs' aria-label='Saga sections'>
-                ${TABS.map(tab => `<button type='button' class='saga-tab${view.tab === tab.id ? ' is-active' : ''}' data-tab='${tab.id}'>${tab.label}${tab.id === 'review' && reviewCount ? `<span class='saga-count'>${reviewCount}</span>` : ''}</button>`).join('')}
+                ${TABS.map(tab => `<button type='button' class='saga-tab${activeTab === tab.id ? ' is-active' : ''}' data-tab='${tab.id}' aria-current='${activeTab === tab.id ? 'page' : 'false'}'>${tab.label}${tab.id === 'review' && reviewCount ? `<span class='saga-count'>${reviewCount}</span>` : ''}</button>`).join('')}
             </nav>
             <div class='saga-body'>${body}</div>
             <footer class='saga-foot'>
