@@ -2,12 +2,31 @@ import fetch from 'node-fetch';
 import { forwardFetchResponse } from '../util.js';
 
 /**
+ * Resolve the proxied URL from a request mounted at /proxy. Express strips the
+ * mount path from req.url, leaving e.g. '/https://example.com/a'. The former
+ * '/proxy/:url(*)' route decoded the capture for us, so decode it explicitly.
+ * @param {import('express').Request} req Express request object
+ * @returns {string|null} Target URL, or null when the path cannot be decoded
+ */
+function decodeProxyUrl(req) {
+    const pathname = req.url.split('?')[0].replace(/^\//, '');
+    try {
+        return decodeURIComponent(pathname);
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Middleware to proxy requests to a different domain
  * @param {import('express').Request} req Express request object
  * @param {import('express').Response} res Express response object
  */
 export default async function corsProxyMiddleware(req, res) {
-    const url = req.params.url; // get the url from the request path
+    const url = decodeProxyUrl(req);
+    if (!url) {
+        return res.status(400).send('Malformed proxy URL');
+    }
 
     // Disallow circular requests
     const serverUrl = req.protocol + '://' + req.get('host');

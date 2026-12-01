@@ -1059,6 +1059,18 @@ export async function loginPageMiddleware(request, response) {
 }
 
 /**
+ * Resolve the path remainder after a mounted route prefix.
+ * Express strips the mount path from req.url, so '/characters/a.png' arrives
+ * here as '/a.png'. The query string is never part of the file path.
+ * @param {import('express').Request} req
+ * @returns {string} Decoded path relative to the mounted directory
+ */
+function getUrlRelativePath(req) {
+    const pathname = req.url.split('?')[0];
+    return decodeURIComponent(pathname.startsWith('/') ? pathname.slice(1) : pathname);
+}
+
+/**
  * Creates a route handler for serving files from a specific directory.
  * @param {(req: import('express').Request) => string} directoryFn A function that returns the directory path to serve files from
  * @returns {import('express').RequestHandler}
@@ -1067,7 +1079,10 @@ function createRouteHandler(directoryFn) {
     return async (req, res) => {
         try {
             const directory = directoryFn(req);
-            const filePath = decodeURIComponent(req.params[0]);
+            const filePath = getUrlRelativePath(req);
+            if (!filePath) {
+                return res.sendStatus(404);
+            }
             const fullPath = path.join(directory, filePath);
             if (!isPathUnderParent(directory, path.resolve(fullPath))) {
                 return res.sendStatus(403);
@@ -1094,7 +1109,10 @@ function createExtensionsRouteHandler(directoryFn) {
     return async (req, res) => {
         try {
             const directory = directoryFn(req);
-            const filePath = decodeURIComponent(req.params[0]);
+            const filePath = getUrlRelativePath(req);
+            if (!filePath) {
+                return res.sendStatus(404);
+            }
             const localPath = path.join(directory, filePath);
             if (!isPathUnderParent(directory, path.resolve(localPath))) {
                 return res.sendStatus(403);
@@ -1211,10 +1229,10 @@ export async function getAllEnabledUsers() {
  * Express router for serving files from the user's directories.
  */
 export const router = express.Router();
-router.use('/backgrounds/*', createRouteHandler(req => req.user.directories.backgrounds));
-router.use('/characters/*', createRouteHandler(req => req.user.directories.characters));
-router.use('/User%20Avatars/*', createRouteHandler(req => req.user.directories.avatars));
-router.use('/assets/*', createRouteHandler(req => req.user.directories.assets));
-router.use('/user/images/*', createRouteHandler(req => req.user.directories.userImages));
-router.use('/user/files/*', createRouteHandler(req => req.user.directories.files));
-router.use('/scripts/extensions/third-party/*', extensionsEnabledFeatureGuard, createExtensionsRouteHandler(req => req.user.directories.extensions));
+router.use('/backgrounds', createRouteHandler(req => req.user.directories.backgrounds));
+router.use('/characters', createRouteHandler(req => req.user.directories.characters));
+router.use('/User%20Avatars', createRouteHandler(req => req.user.directories.avatars));
+router.use('/assets', createRouteHandler(req => req.user.directories.assets));
+router.use('/user/images', createRouteHandler(req => req.user.directories.userImages));
+router.use('/user/files', createRouteHandler(req => req.user.directories.files));
+router.use('/scripts/extensions/third-party', extensionsEnabledFeatureGuard, createExtensionsRouteHandler(req => req.user.directories.extensions));
