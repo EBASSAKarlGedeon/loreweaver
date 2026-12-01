@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { createSyncRouter, resetHubState, rescanHandle } from '../../src/endpoints/sync.js';
-import { sha256Hex } from '../../src/sync/state.js';
+import { sha256Hex, HubRegistry } from '../../src/sync/state.js';
+import { closeAllDatabases, getDatabase } from '../../src/db/index.js';
 
 const tmpRoots = [];
 
@@ -27,6 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
     resetHubState();
+    closeAllDatabases();
     while (tmpRoots.length) {
         const dir = tmpRoots.pop();
         fs.rmSync(dir, { recursive: true, force: true });
@@ -68,21 +70,18 @@ describe('sync hub router', () => {
         expect(badAuth.status).toBe(401);
     });
 
-    test('auth: token created after startup (CLI writes hub.json) is accepted without restart', async () => {
+    test('auth: token created after startup (another process writes the registry) is accepted without restart', async () => {
         const { app, token, dataRoot } = makeHub();
         // Warm the registry cache with a valid hello.
         const warm = await request(app).post('/api/sync/hello?handle=default-user')
             .set(AUTH(token)).send({});
         expect(warm.status).toBe(200);
 
-        // Simulate the CLI creating a new device token directly in hub.json.
+        // Simulate the CLI registering a device in the shared database.
         const newToken = crypto.randomBytes(32).toString('hex');
-        const hubFile = path.join(dataRoot, '_sync', 'hub.json');
-        const registry = JSON.parse(fs.readFileSync(hubFile, 'utf-8'));
-        registry.devices['device-late'] = {
-            name: 'late', tokenHash: sha256Hex(newToken), created: Date.now(), lastSeen: 0,
-        };
-        fs.writeFileSync(hubFile, JSON.stringify(registry));
+        const cli = await new HubRegistry(dataRoot).load();
+        cli.upsert('device-late', { name: 'late', tokenHash: sha256Hex(newToken), created: Date.now() });
+        await cli.save();
 
         // No restart: the new token must authenticate on the next request.
         const late = await request(app).post('/api/sync/hello?handle=default-user')
@@ -114,9 +113,10 @@ describe('sync hub router', () => {
         const res = await request(app).post('/api/sync/hello?handle=default-user')
             .set(AUTH(token)).send({});
         expect(res.status).toBe(200);
-        const log = fs.readFileSync(path.join(dataRoot, '_sync', 'changes-default-user.jsonl'), 'utf-8');
-        expect(log).toContain('"path":"characters/hero.json"');
-        expect(log).toContain('"deviceId":"hub"');
+        const rows = getDatabase(dataRoot).prepare(
+            'SELECT path, device_id FROM sync_changes WHERE handle = ?',
+        ).all('default-user');
+        expect(rows).toContainEqual({ path: 'characters/hero.json', device_id: 'hub' });
     });
 
     test('changes returns latest per path with paging', async () => {
@@ -205,8 +205,10 @@ describe('sync hub router', () => {
         expect(res.status).toBe(201);
         expect(res.body.seq).toBeGreaterThan(0);
         expect(fs.readFileSync(path.join(dataRoot, 'default-user', 'chats', 'new.jsonl'), 'utf-8')).toBe(body);
-        const log = fs.readFileSync(path.join(dataRoot, '_sync', 'changes-default-user.jsonl'), 'utf-8');
-        expect(log).toContain('"deviceId":"device-test"');
+        const rows = getDatabase(dataRoot).prepare(
+            'SELECT path, device_id FROM sync_changes WHERE handle = ?',
+        ).all('default-user');
+        expect(rows).toContainEqual({ path: 'chats/new.jsonl', device_id: 'device-test' });
     });
 
     test('file PUT preserves the declared origin mtime on the hub copy', async () => {

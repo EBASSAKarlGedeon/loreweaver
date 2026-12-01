@@ -23,7 +23,7 @@ describe('settings merge', () => {
         const hub = { theme: 'dark', persona: 'B', amount_gen: 300 };          // changed persona
         const r = merge(base, local, hub);
         expect(r.ok).toBe(true);
-        const out = JSON.parse(r.content.toString());
+        const out = JSON.parse(Buffer.from(r.content).toString());
         expect(out.theme).toBe('light');   // local's change survives
         expect(out.persona).toBe('B');     // hub's change survives
     });
@@ -34,7 +34,7 @@ describe('settings merge', () => {
         const hub = { theme: 'red' };
         const r = merge(base, local, hub);
         expect(r.ok).toBe(true);
-        expect(JSON.parse(r.content.toString()).theme).toBe('red');
+        expect(JSON.parse(Buffer.from(r.content).toString()).theme).toBe('red');
         expect(r.conflictKeys).toEqual(['theme']);
     });
 
@@ -44,7 +44,7 @@ describe('settings merge', () => {
         const hub = { theme: 'red', persona: 'B' };      // phone changed both
         const r = merge(base, local, hub, 'local');
         expect(r.ok).toBe(true);
-        const out = JSON.parse(r.content.toString());
+        const out = JSON.parse(Buffer.from(r.content).toString());
         expect(out.theme).toBe('blue');   // authoritative device wins leaf conflicts
         expect(out.persona).toBe('C');
         expect(r.conflictKeys.sort()).toEqual(['persona', 'theme']);
@@ -55,7 +55,7 @@ describe('settings merge', () => {
         const local = { api_server: 'http://localhost:5000/api', amount_gen: 100 };
         const hub = { api_server: 'http://pc:5000/api', amount_gen: 100 };
         const r = merge(base, local, hub);
-        expect(JSON.parse(r.content.toString()).api_server).toBe('http://localhost:5000/api');
+        expect(JSON.parse(Buffer.from(r.content).toString()).api_server).toBe('http://localhost:5000/api');
     });
 
     test('key added locally and differently on hub: both kept', () => {
@@ -63,7 +63,7 @@ describe('settings merge', () => {
         const local = { mine: 'x' };
         const hub = { theirs: 'y' };
         const r = merge(base, local, hub);
-        const out = JSON.parse(r.content.toString());
+        const out = JSON.parse(Buffer.from(r.content).toString());
         expect(out.mine).toBe('x');
         expect(out.theirs).toBe('y');
     }   );
@@ -73,7 +73,7 @@ describe('settings merge', () => {
         const local = { keep: '2' };              // deleted 'gone'
         const hub = { gone: '1', keep: '2' };     // unchanged
         const r = merge(base, local, hub);
-        expect(JSON.parse(r.content.toString()).gone).toBeUndefined();
+        expect(JSON.parse(Buffer.from(r.content).toString()).gone).toBeUndefined();
     });
 
     test('nested objects merge deeply; arrays are leaves', () => {
@@ -81,7 +81,7 @@ describe('settings merge', () => {
         const local = { power_user: { theme: 'b', bg: { url: 'x', depth: 1 } }, list: [1, 2] };
         const hub = { power_user: { theme: 'a', bg: { url: 'y', depth: 1 } }, list: [9] };
         const r = merge(base, local, hub);
-        const out = JSON.parse(r.content.toString());
+        const out = JSON.parse(Buffer.from(r.content).toString());
         expect(out.power_user.theme).toBe('b');       // local change
         expect(out.power_user.bg.url).toBe('y');      // hub change
         expect(out.list).toEqual([9]);                // array: hub wholesale
@@ -92,7 +92,7 @@ describe('settings merge', () => {
         const hub = { b: 'hub', c: 'only-hub', extension_settings: { x: 1 } };
         const r = merge(null, local, hub);
         expect(r.ok).toBe(true);
-        const out = JSON.parse(r.content.toString());
+        const out = JSON.parse(Buffer.from(r.content).toString());
         expect(out.a).toBe('local');
         expect(out.b).toBe('hub');   // both changed, hub wins
         expect(out.c).toBe('only-hub');

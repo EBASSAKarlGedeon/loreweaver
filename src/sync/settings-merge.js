@@ -90,19 +90,19 @@ function mergeNode(base, local, hub, pathKey, conflicts, winner) {
 
 /**
  * Merge settings.json buffers 3-way.
- * @param {Buffer|null} baseBuf Last-synced settings content (null when unknown)
- * @param {Buffer} localBuf Local settings content
- * @param {Buffer} hubBuf Hub settings content
+ * @param {Uint8Array|null} baseBuf Last-synced settings content (null when unknown)
+ * @param {Uint8Array} localBuf Local settings content
+ * @param {Uint8Array} hubBuf Hub settings content
  * @param {'hub'|'local'} [winner] Who wins a both-changed leaf key (default 'hub').
  *   Set to 'local' when the device is the designated authority (e.g. the
  *   owner's PC overwrites hub settings).
- * @returns {{ok: boolean, content?: Buffer, conflictKeys?: string[]}} ok:false when any buffer is unparseable
+ * @returns {{ok: boolean, content?: Uint8Array, conflictKeys?: string[]}} ok:false when any buffer is unparseable
  */
 export function mergeSettingsBuffers(baseBuf, localBuf, hubBuf, winner = 'hub') {
     try {
-        const base = baseBuf ? JSON.parse(baseBuf.toString('utf-8')) : undefined;
-        const local = JSON.parse(localBuf.toString('utf-8'));
-        const hub = JSON.parse(hubBuf.toString('utf-8'));
+        const base = baseBuf ? JSON.parse(new TextDecoder().decode(baseBuf)) : undefined;
+        const local = JSON.parse(new TextDecoder().decode(localBuf));
+        const hub = JSON.parse(new TextDecoder().decode(hubBuf));
         if (!isPlainObj(local) || !isPlainObj(hub)) {
             return { ok: false };
         }
@@ -111,7 +111,7 @@ export function mergeSettingsBuffers(baseBuf, localBuf, hubBuf, winner = 'hub') 
         const merged = mergeNode(base, local, hub, '', conflicts, winner);
         return {
             ok: true,
-            content: Buffer.from(JSON.stringify(merged, null, 4) + '\n', 'utf-8'),
+            content: new TextEncoder().encode(JSON.stringify(merged, null, 4) + '\n'),
             conflictKeys: conflicts,
         };
     } catch {

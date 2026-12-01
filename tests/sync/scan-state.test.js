@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+import { closeAllDatabases } from '../../src/db/index.js';
+
 const tmpRoots = [];
 
 beforeAll(() => {
@@ -17,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.restoreAllMocks();
+    closeAllDatabases();
     while (tmpRoots.length) {
         const dir = tmpRoots.pop();
         fs.rmSync(dir, { recursive: true, force: true });
@@ -148,45 +151,52 @@ describe('state.js — device', () => {
 describe('state.js — BaseTable', () => {
     test('set/get/delete and persistence round-trip', async () => {
         const { BaseTable } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'state-test.json');
-        const t1 = await new BaseTable(file).load();
+        const root = tmpRoots[0];
+        const t1 = await new BaseTable(root, 'test').load();
         t1.set('chats/a.jsonl', { hash: 'h1', size: 1, mtimeMs: 2, hubRev: 3 });
         t1.data.lastHubSeq = 7;
         await t1.save();
         expect(t1.dirty).toBe(false);
 
-        const t2 = await new BaseTable(file).load();
+        const t2 = await new BaseTable(root, 'test').load();
         expect(t2.data.lastHubSeq).toBe(7);
         expect(t2.get('chats/a.jsonl')).toEqual({ hash: 'h1', size: 1, mtimeMs: 2, hubRev: 3 });
         t2.delete('chats/a.jsonl');
         expect(t2.get('chats/a.jsonl')).toBeUndefined();
         expect(t2.paths()).toEqual([]);
         await t2.saveIfDirty();
+        expect((await new BaseTable(root, 'test').load()).paths()).toEqual([]);
     });
 
-    test('corrupt state file starts empty', async () => {
+    test('corrupt legacy state file is ignored and left in place', async () => {
         const { BaseTable } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'state-bad.json');
-        fs.writeFileSync(file, 'not json');
-        const t = await new BaseTable(file).load();
+        const root = tmpRoots[0];
+        const legacy = path.join(root, '_sync', 'state-bad.json');
+        fs.mkdirSync(path.dirname(legacy), { recursive: true });
+        fs.writeFileSync(legacy, 'not json');
+        const t = await new BaseTable(root, 'bad').load();
         expect(t.data.lastHubSeq).toBe(0);
         expect(t.paths()).toEqual([]);
+        expect(fs.existsSync(legacy)).toBe(true);
     });
 
     test('saveIfDirty is a no-op when clean', async () => {
         const { BaseTable } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'state-clean.json');
-        const t = await new BaseTable(file).load();
-        await t.saveIfDirty(); // should not create the file
-        expect(fs.existsSync(file)).toBe(false);
+        const { getDatabase } = await import('../../src/db/index.js');
+        const root = tmpRoots[0];
+        const t = await new BaseTable(root, 'clean').load();
+        await t.saveIfDirty();
+        const db = getDatabase(root);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM sync_bases WHERE handle = ?').get('clean').n).toBe(0);
+        expect(db.prepare('SELECT 1 FROM sync_base_meta WHERE handle = ?').get('clean')).toBeUndefined();
     });
 });
 
 describe('state.js — ChangeLog', () => {
     test('append assigns increasing seq and persists', async () => {
         const { ChangeLog } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'changes.jsonl');
-        const log1 = await new ChangeLog(file).load();
+        const root = tmpRoots[0];
+        const log1 = await new ChangeLog(root, 'h').load();
         const e1 = log1.append({ path: 'chats/a.jsonl', op: 'put', hash: 'h', size: 2, deviceId: 'd1' });
         const e2 = log1.append({ path: 'chats/b.jsonl', op: 'put', hash: 'g', size: 3, deviceId: 'd1' });
         expect(e1.seq).toBe(1);
@@ -194,7 +204,7 @@ describe('state.js — ChangeLog', () => {
         expect(e1.ts).toBeGreaterThan(0);
         expect(log1.currentSeq()).toBe(2);
 
-        const log2 = await new ChangeLog(file).load();
+        const log2 = await new ChangeLog(root, 'h').load();
         expect(log2.currentSeq()).toBe(2);
         const e3 = log2.append({ path: 'chats/a.jsonl', op: 'delete', hash: null, size: null, deviceId: 'd1' });
         expect(e3.seq).toBe(3);
@@ -202,8 +212,7 @@ describe('state.js — ChangeLog', () => {
 
     test('since collapses to latest per path and pages', async () => {
         const { ChangeLog } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'changes2.jsonl');
-        const log = await new ChangeLog(file).load();
+        const log = await new ChangeLog(tmpRoots[0], 'paging').load();
         log.append({ path: 'a', op: 'put', hash: '1', size: 1, deviceId: 'd' });
         log.append({ path: 'b', op: 'put', hash: '2', size: 1, deviceId: 'd' });
         log.append({ path: 'a', op: 'put', hash: '3', size: 1, deviceId: 'd' }); // supersedes seq1
@@ -213,6 +222,7 @@ describe('state.js — ChangeLog', () => {
         const a = all.changes.find(c => c.path === 'a');
         expect(a.hash).toBe('3');
         expect(all.changes.every(c => c.seq > 0)).toBe(true);
+        expect(all.nextSince).toBe(3);
 
         const page = log.since(0, 1);
         expect(page.changes).toHaveLength(1);
@@ -221,8 +231,7 @@ describe('state.js — ChangeLog', () => {
 
     test('since skips old entries', async () => {
         const { ChangeLog } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'changes3.jsonl');
-        const log = await new ChangeLog(file).load();
+        const log = await new ChangeLog(tmpRoots[0], 'skip').load();
         log.append({ path: 'a', op: 'put', hash: '1', size: 1, deviceId: 'd' });
         log.append({ path: 'a', op: 'put', hash: '2', size: 1, deviceId: 'd' });
         const rest = log.since(1);
@@ -230,38 +239,106 @@ describe('state.js — ChangeLog', () => {
         expect(rest.changes[0].hash).toBe('2');
     });
 
-    test('corrupt lines are skipped, not fatal', async () => {
+    test('since on an empty log reports the current seq', async () => {
         const { ChangeLog } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'changes4.jsonl');
-        fs.writeFileSync(file, '{"seq":1,"path":"a","op":"put"}\nnot json\n{"seq":2,"path":"b","op":"put"}\n');
-        const log = await new ChangeLog(file).load();
+        const log = await new ChangeLog(tmpRoots[0], 'empty').load();
+        expect(log.since(0)).toEqual({ changes: [], nextSince: 0 });
+    });
+
+    test('legacy journal is imported once, corrupt lines skipped', async () => {
+        const { ChangeLog } = await import('../../src/sync/state.js');
+        const { closeAllDatabases } = await import('../../src/db/index.js');
+        const root = tmpRoots[0];
+        const syncDir = path.join(root, '_sync');
+        fs.mkdirSync(syncDir, { recursive: true });
+        const file = path.join(syncDir, 'changes-legacy.jsonl');
+        fs.writeFileSync(file, '{"seq":1,"path":"a","op":"put","hash":"h"}\nnot json\n{"seq":2,"path":"b","op":"put","hash":"g"}\n');
+        const log = await new ChangeLog(root, 'legacy').load();
         expect(log.currentSeq()).toBe(2);
-        expect(log.entries).toHaveLength(2);
+        expect(log.all()).toHaveLength(2);
+        expect(log.all()[0]).toMatchObject({ seq: 1, path: 'a', op: 'put', deviceId: 'legacy' });
+        expect(log.append({ path: 'c', op: 'put', hash: 'x', size: 0, deviceId: 'hub' }).seq).toBe(3);
+        // Reopening must not re-import or duplicate the legacy rows.
+        closeAllDatabases();
+        const again = await new ChangeLog(root, 'legacy').load();
+        expect(again.currentSeq()).toBe(3);
+        expect(again.all()).toHaveLength(3);
+        expect(fs.existsSync(file)).toBe(true);
     });
 });
 
 describe('state.js — HubRegistry and helpers', () => {
-    test('upsert merges device info', async () => {
+    test('upsert merges device info and persists', async () => {
         const { HubRegistry } = await import('../../src/sync/state.js');
-        const file = path.join(tmpRoots[0], 'hub.json');
-        const reg = await new HubRegistry(file).load();
+        const root = tmpRoots[0];
+        const reg = await new HubRegistry(root).load();
         reg.upsert('d1', { name: 'phone', tokenHash: 'abc' });
         reg.upsert('d1', { name: 'phone2' });
         expect(reg.data.devices.d1.tokenHash).toBe('abc');
         expect(reg.data.devices.d1.name).toBe('phone2');
         await reg.save();
 
-        const reg2 = await new HubRegistry(file).load();
+        const reg2 = await new HubRegistry(root).load();
         expect(reg2.data.devices.d1.name).toBe('phone2');
+    });
+
+    test('remove deletes a revoked device', async () => {
+        const { HubRegistry } = await import('../../src/sync/state.js');
+        const root = tmpRoots[0];
+        const reg = await new HubRegistry(root).load();
+        reg.upsert('d1', { name: 'phone', tokenHash: 'abc' });
+        await reg.save();
+        reg.remove('d1');
+        await reg.save();
+        expect((await new HubRegistry(root).load()).data.devices.d1).toBeUndefined();
     });
 
     test('findByTokenHash matches and safeEqual behaves', async () => {
         const { HubRegistry, sha256Hex, safeEqual } = await import('../../src/sync/state.js');
-        const reg = await new HubRegistry(path.join(tmpRoots[0], 'hub2.json')).load();
+        const reg = await new HubRegistry(tmpRoots[0]).load();
         reg.upsert('d1', { tokenHash: sha256Hex('tok') });
         expect(reg.findByTokenHash(sha256Hex('tok'))?.deviceId).toBe('d1');
         expect(reg.findByTokenHash(sha256Hex('other'))).toBeNull();
         expect(safeEqual('x', 'x')).toBe(true);
         expect(safeEqual('x', 'y')).toBe(false);
+    });
+});
+
+describe('state.js — legacy import', () => {
+    test('imports device, registry and base table once, keeping seq continuity', async () => {
+        const { loadOrCreateDevice, HubRegistry, BaseTable } = await import('../../src/sync/state.js');
+        const { closeAllDatabases } = await import('../../src/db/index.js');
+        const root = tmpRoots[0];
+        const syncDir = path.join(root, '_sync');
+        fs.mkdirSync(syncDir, { recursive: true });
+        fs.writeFileSync(path.join(syncDir, 'device.json'), JSON.stringify({
+            deviceId: '11111111-1111-1111-1111-111111111111', created: 1234,
+        }));
+        fs.writeFileSync(path.join(syncDir, 'hub.json'), JSON.stringify({
+            devices: {
+                d1: { name: 'phone', tokenHash: 'abc', created: 10, lastSeen: 20 },
+                broken: { name: 'no-token' },
+            },
+        }));
+        fs.writeFileSync(path.join(syncDir, 'state-default-user.json'), JSON.stringify({
+            lastHubSeq: 9,
+            files: { 'chats/a.jsonl': { hash: 'h', size: 5, mtimeMs: 6, hubRev: 7 } },
+        }));
+
+        const device = await loadOrCreateDevice(root);
+        expect(device).toEqual({ deviceId: '11111111-1111-1111-1111-111111111111', created: 1234 });
+        const registry = await new HubRegistry(root).load();
+        expect(registry.data.devices.d1).toMatchObject({ name: 'phone', tokenHash: 'abc', lastSeen: 20 });
+        // A legacy entry without a token hash cannot authenticate and is skipped.
+        expect(registry.data.devices.broken).toBeUndefined();
+        const base = await new BaseTable(root, 'default-user').load();
+        expect(base.data.lastHubSeq).toBe(9);
+        expect(base.get('chats/a.jsonl')).toEqual({ hash: 'h', size: 5, mtimeMs: 6, hubRev: 7 });
+
+        // Reopening the database must not import the same files twice.
+        closeAllDatabases();
+        expect((await new HubRegistry(root).load()).data.devices.d1.name).toBe('phone');
+        expect((await new BaseTable(root, 'default-user').load()).data.files['chats/a.jsonl'].hubRev).toBe(7);
+        expect(fs.existsSync(path.join(syncDir, 'device.json'))).toBe(true);
     });
 });

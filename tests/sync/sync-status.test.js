@@ -45,7 +45,11 @@ describe('sync-status router', () => {
         globalThis.DATA_ROOT = tmpDir;
     });
 
-    afterEach(() => {
+    afterEach(async () => {
+        // The router is re-imported after jest.resetModules(); close the
+        // connection that module instance opened, not a stale registry.
+        const { closeAllDatabases } = await import('../../src/db/index.js');
+        closeAllDatabases();
         fs.rmSync(tmpDir, { recursive: true, force: true });
         delete globalThis.DATA_ROOT;
         for (const key of Object.keys(ALL_SYNC_ENV)) {

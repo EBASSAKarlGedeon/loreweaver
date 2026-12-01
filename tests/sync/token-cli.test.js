@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import request from 'supertest';
 import { createSyncRouter, resetHubState } from '../../src/endpoints/sync.js';
+import { closeAllDatabases, getDatabase } from '../../src/db/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(__dirname, '..', '..', 'sync-token.js');
@@ -26,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
     resetHubState();
+    closeAllDatabases();
     while (tmpRoots.length) {
         fs.rmSync(tmpRoots.pop(), { recursive: true, force: true });
     }
@@ -49,13 +51,11 @@ describe('sync-token CLI', () => {
         expect(tokenMatch).toBeTruthy();
         const token = tokenMatch[0];
         // Only the hash must be stored.
-        const hub = JSON.parse(fs.readFileSync(path.join(dataRoot, '_sync', 'hub.json'), 'utf-8'));
-        const devices = Object.entries(hub.devices);
+        const devices = getDatabase(dataRoot).prepare('SELECT device_id, name, token_hash FROM sync_devices').all();
         expect(devices).toHaveLength(1);
-        const [, device] = devices[0];
-        expect(device.tokenHash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
-        expect(device.name).toBe('test-phone');
-        expect(JSON.stringify(hub)).not.toContain(token);
+        expect(devices[0].token_hash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
+        expect(devices[0].name).toBe('test-phone');
+        expect(devices[0].token_hash).not.toBe(token);
         // The token must authenticate against the real router.
         const app = express();
         app.use(express.json());
@@ -65,15 +65,31 @@ describe('sync-token CLI', () => {
         expect(res.status).toBe(200);
     });
 
+    test('a token created by the CLI after the hub is running authenticates without restart', async () => {
+        const dataRoot = tmpRoots[0];
+        const first = runCli(['create', 'first', '--dataRoot', dataRoot]).match(/\b[0-9a-f]{64}\b/)[0];
+        const app = express();
+        app.use(express.json());
+        app.use('/api/sync', createSyncRouter(dataRoot));
+        // Warm the hub's registry (opens its database connection).
+        const warm = await request(app).post('/api/sync/hello?handle=default-user')
+            .set('Authorization', `Bearer ${first}`).send({});
+        expect(warm.status).toBe(200);
+
+        // The CLI runs as a separate process and writes the same database.
+        const late = runCli(['create', 'late', '--dataRoot', dataRoot]).match(/\b[0-9a-f]{64}\b/)[0];
+        const res = await request(app).post('/api/sync/hello?handle=default-user')
+            .set('Authorization', `Bearer ${late}`).send({});
+        expect(res.status).toBe(200);
+    });
+
     test('revoke stops the token from authenticating', async () => {
         const dataRoot = tmpRoots[0];
         const output = runCli(['create', 'dev2', '--dataRoot', dataRoot]);
         const token = output.match(/\b[0-9a-f]{64}\b/)[0];
-        const hub = JSON.parse(fs.readFileSync(path.join(dataRoot, '_sync', 'hub.json'), 'utf-8'));
-        const deviceId = Object.keys(hub.devices)[0];
+        const deviceId = getDatabase(dataRoot).prepare('SELECT device_id FROM sync_devices').get().device_id;
         runCli(['revoke', deviceId, '--dataRoot', dataRoot]);
-        const hubAfter = JSON.parse(fs.readFileSync(path.join(dataRoot, '_sync', 'hub.json'), 'utf-8'));
-        expect(hubAfter.devices[deviceId]).toBeUndefined();
+        expect(getDatabase(dataRoot).prepare('SELECT device_id FROM sync_devices').get()).toBeUndefined();
         const app = express();
         app.use(express.json());
         app.use('/api/sync', createSyncRouter(dataRoot));

@@ -27,7 +27,7 @@ describe('splitChatLines / joinChatLines', () => {
         const buf = chat(META, MSG(0), MSG(1));
         const { header, messages } = splitChatLines(buf);
         const rebuilt = joinChatLines(header, messages);
-        expect(rebuilt.equals(buf)).toBe(true);
+        expect(Buffer.from(rebuilt).equals(buf)).toBe(true);
     });
 
     test('tolerates missing chat_metadata header', () => {

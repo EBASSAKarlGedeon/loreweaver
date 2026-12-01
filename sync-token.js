@@ -6,8 +6,9 @@
 //   node sync-token.js list                  List registered devices
 //   node sync-token.js revoke <deviceId>     Revoke a device
 //
-// The raw token is shown once and stored only as a SHA-256 hash in
-// data/_sync/hub.json. It cannot be recovered later — copy it immediately.
+// The raw token is shown once and stored only as a SHA-256 hash in the sync
+// index database (data/_sync/loreweaver.sqlite). It cannot be recovered later
+// — copy it immediately.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,6 +16,8 @@ import process from 'node:process';
 
 import yaml from 'yaml';
 import chalk from 'chalk';
+
+import { HubRegistry } from './src/sync/state.js';
 
 // Minimal data-root resolution matching server.js: --dataRoot arg, else config.yaml.
 const args = process.argv.slice(2);
@@ -40,24 +43,6 @@ function resolveDataRoot() {
 }
 
 const dataRoot = resolveDataRoot();
-const hubFile = path.join(dataRoot, '_sync', 'hub.json');
-
-function loadRegistry() {
-    try {
-        const parsed = JSON.parse(fs.readFileSync(hubFile, 'utf-8'));
-        if (parsed && typeof parsed.devices === 'object' && parsed.devices !== null) {
-            return parsed;
-        }
-    } catch { /* missing or corrupt: start fresh */ }
-    return { devices: {} };
-}
-
-function saveRegistry(registry) {
-    fs.mkdirSync(path.dirname(hubFile), { recursive: true });
-    const tmp = path.join(path.dirname(hubFile), `.hub.json.${process.pid}.${Date.now()}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(registry, null, 4), 'utf-8');
-    fs.renameSync(tmp, hubFile);
-}
 
 function sha256Hex(text) {
     return crypto.createHash('sha256').update(text).digest('hex');
@@ -85,16 +70,15 @@ if (command === 'create') {
         console.error(chalk.red('Usage: node sync-token.js create <deviceName>'));
         process.exit(1);
     }
-    const registry = loadRegistry();
+    const registry = await new HubRegistry(dataRoot).load();
     const deviceId = crypto.randomUUID();
     const token = crypto.randomBytes(32).toString('hex');
-    registry.devices[deviceId] = {
+    registry.upsert(deviceId, {
         name: nameArg.slice(0, 100),
         tokenHash: sha256Hex(token),
         created: Date.now(),
-        lastSeen: 0,
-    };
-    saveRegistry(registry);
+    });
+    await registry.save();
     console.log(chalk.green('Device created.'));
     console.log('');
     console.log(`  deviceId: ${deviceId}`);
@@ -109,8 +93,8 @@ if (command === 'create') {
 }
 
 if (command === 'list') {
-    const registry = loadRegistry();
-    const devices = Object.entries(registry.devices);
+    const registry = await new HubRegistry(dataRoot).load();
+    const devices = Object.entries(registry.data.devices);
     if (devices.length === 0) {
         console.log('No devices registered.');
         process.exit(0);
@@ -128,14 +112,14 @@ if (command === 'revoke') {
         console.error(chalk.red('Usage: node sync-token.js revoke <deviceId>'));
         process.exit(1);
     }
-    const registry = loadRegistry();
-    if (!(nameArg in registry.devices)) {
+    const registry = await new HubRegistry(dataRoot).load();
+    if (!(nameArg in registry.data.devices)) {
         console.error(chalk.red(`Unknown deviceId: ${nameArg}`));
         console.log('Run "node sync-token.js list" to see registered devices.');
         process.exit(1);
     }
-    delete registry.devices[nameArg];
-    saveRegistry(registry);
+    registry.remove(nameArg);
+    await registry.save();
     console.log(chalk.green(`Device ${nameArg} revoked. Its token no longer authenticates.`));
     process.exit(0);
 }

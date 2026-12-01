@@ -1,9 +1,14 @@
 // Loreweaver sync: persistent state — device identity, hub registry,
 // base tables (last-synced snapshot per handle) and the hub change log.
-import fs from 'node:fs';
+//
+// Journal and base tables live in the derived SQLite index
+// (data/_sync/loreweaver.sqlite). Legacy JSON/JSONL state files are imported
+// once on first open and then left untouched.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getDatabase } from '../db/index.js';
+import { importLegacySyncState } from '../db/legacy-sync.js';
 
 const SYNC_DIR = '_sync';
 
@@ -13,55 +18,113 @@ export function syncStateDir(dataRoot) {
 }
 
 /**
+ * Open the index database and run the one-time legacy import.
+ * @param {string} dataRoot
+ */
+function stateDatabase(dataRoot) {
+    const db = getDatabase(dataRoot);
+    importLegacySyncState(db, dataRoot);
+    return db;
+}
+
+/**
+ * @param {import('better-sqlite3').Database} db
+ * @param {string} sql
+ * @param {...any} params
+ * @returns {any}
+ */
+function getRow(db, sql, ...params) {
+    return db.prepare(sql).get(...params);
+}
+
+/**
  * Load or create the local device identity. Never synced.
  * @param {string} dataRoot Absolute data root (data/)
- * @returns {{deviceId: string, created: number}}
+ * @returns {Promise<{deviceId: string, created: number}>}
  */
 export async function loadOrCreateDevice(dataRoot) {
-    const dir = syncStateDir(dataRoot);
-    await fsp.mkdir(dir, { recursive: true });
-    const file = path.join(dir, 'device.json');
-    try {
-        const raw = await fsp.readFile(file, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.deviceId === 'string' && parsed.deviceId.length > 0) {
-            return parsed;
-        }
-    } catch { /* fall through to create */ }
+    const db = stateDatabase(dataRoot);
+    const deviceId = /** @type {{value: string} | undefined} */ (getRow(db, 'SELECT value FROM sync_meta WHERE key = ?', 'deviceId'));
+    if (deviceId?.value) {
+        const created = /** @type {{value: string} | undefined} */ (getRow(db, 'SELECT value FROM sync_meta WHERE key = ?', 'deviceCreated'));
+        return { deviceId: deviceId.value, created: Number(created?.value) || 0 };
+    }
     const device = { deviceId: crypto.randomUUID(), created: Date.now() };
-    await atomicWriteJson(file, device);
+    const set = db.prepare('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)');
+    db.transaction(() => {
+        set.run('deviceId', device.deviceId);
+        set.run('deviceCreated', String(device.created));
+    })();
     return device;
 }
 
 /**
  * Base table for one handle: what each file looked like at the last successful sync.
- * File: data/_sync/state-<handle>.json  ->  { lastHubSeq, files: { relPath: {hash,size,mtimeMs,hubRev} } }
+ * Rows live in sync_bases; lastHubSeq in sync_base_meta.
  */
 export class BaseTable {
-    constructor(stateFile) {
-        this.file = stateFile;
+    /**
+     * @param {string} dataRoot Absolute data root (data/)
+     * @param {string} handle
+     */
+    constructor(dataRoot, handle) {
+        this.dataRoot = dataRoot;
+        this.handle = handle;
         /** @type {{lastHubSeq: number, files: Record<string, {hash: string, size: number, mtimeMs: number, hubRev: number}>}} */
         this.data = { lastHubSeq: 0, files: {} };
+        /** @type {Map<string, 'set'|'delete'>} */
+        this.pending = new Map();
+        this.savedSeq = 0;
         this.dirty = false;
     }
 
     /** @returns {Promise<BaseTable>} */
     async load() {
-        try {
-            const raw = await fsp.readFile(this.file, 'utf-8');
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object') {
-                this.data = {
-                    lastHubSeq: Number(parsed.lastHubSeq) || 0,
-                    files: (parsed.files && typeof parsed.files === 'object') ? parsed.files : {},
-                };
-            }
-        } catch { /* missing or corrupt: start empty */ }
+        const db = stateDatabase(this.dataRoot);
+        this.data = { lastHubSeq: 0, files: {} };
+        this.pending.clear();
+        this.dirty = false;
+        const rows = db.prepare('SELECT path, hash, size, mtime_ms, hub_rev FROM sync_bases WHERE handle = ?').all(this.handle);
+        for (const row of rows) {
+            const r = /** @type {any} */ (row);
+            this.data.files[r.path] = { hash: r.hash, size: r.size, mtimeMs: r.mtime_ms, hubRev: r.hub_rev };
+        }
+        const meta = /** @type {any} */ (getRow(db, 'SELECT last_hub_seq FROM sync_base_meta WHERE handle = ?', this.handle));
+        this.data.lastHubSeq = Number(meta?.last_hub_seq) || 0;
+        this.savedSeq = this.data.lastHubSeq;
         return this;
     }
 
     async save() {
-        await atomicWriteJson(this.file, this.data);
+        const db = stateDatabase(this.dataRoot);
+        const upsert = db.prepare(`
+            INSERT INTO sync_bases (handle, path, hash, size, mtime_ms, hub_rev)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(handle, path) DO UPDATE SET
+                hash = excluded.hash, size = excluded.size,
+                mtime_ms = excluded.mtime_ms, hub_rev = excluded.hub_rev
+        `);
+        const remove = db.prepare('DELETE FROM sync_bases WHERE handle = ? AND path = ?');
+        const meta = db.prepare(`
+            INSERT INTO sync_base_meta (handle, last_hub_seq) VALUES (?, ?)
+            ON CONFLICT(handle) DO UPDATE SET last_hub_seq = excluded.last_hub_seq
+        `);
+        const seq = this.data.lastHubSeq;
+        db.transaction(() => {
+            for (const [relPath, op] of this.pending) {
+                if (op === 'delete') {
+                    remove.run(this.handle, relPath);
+                    continue;
+                }
+                const entry = this.data.files[relPath];
+                if (entry) {
+                    upsert.run(this.handle, relPath, entry.hash, entry.size, entry.mtimeMs, entry.hubRev);
+                }
+            }
+            meta.run(this.handle, seq);
+        })();
+        this.pending.clear();
+        this.savedSeq = seq;
         this.dirty = false;
     }
 
@@ -80,6 +143,7 @@ export class BaseTable {
      */
     set(relPath, entry) {
         this.data.files[relPath] = entry;
+        this.pending.set(relPath, 'set');
         this.dirty = true;
     }
 
@@ -87,6 +151,7 @@ export class BaseTable {
     delete(relPath) {
         if (relPath in this.data.files) {
             delete this.data.files[relPath];
+            this.pending.set(relPath, 'delete');
             this.dirty = true;
         }
     }
@@ -98,52 +163,30 @@ export class BaseTable {
 
     /** Persist only if something changed. */
     async saveIfDirty() {
-        if (this.dirty) {
+        if (this.dirty || this.data.lastHubSeq !== this.savedSeq) {
             await this.save();
         }
     }
 }
 
 /**
- * Hub-side change log (JSONL, append-only) plus a rebuildable index.
- * File: data/_sync/changes-<handle>.jsonl
- * Line: { seq, path, op: 'put'|'delete', hash, size, deviceId, ts }
+ * Hub-side change log (append-only journal) plus a rebuildable index.
+ * Table: sync_changes. Row: { seq, path, op: 'put'|'delete', hash, size, deviceId, ts }
  */
 export class ChangeLog {
-    constructor(logFile) {
-        this.file = logFile;
-        /** @type {{path: string, op: string, hash: string|null, size: number|null, seq: number, deviceId: string, ts: number}[]} */
-        this.entries = [];
-        this.nextSeq = 1;
+    /**
+     * @param {string} dataRoot Absolute data root (data/)
+     * @param {string} handle
+     */
+    constructor(dataRoot, handle) {
+        this.dataRoot = dataRoot;
+        this.handle = handle;
         this.loaded = false;
     }
 
-    /** Load (or reload) the full log from disk. */
+    /** Open the journal (legacy import runs on first use). */
     async load() {
-        this.entries = [];
-        this.nextSeq = 1;
-        let raw = '';
-        try {
-            raw = await fsp.readFile(this.file, 'utf-8');
-        } catch {
-            this.loaded = true;
-            return this;
-        }
-        for (const line of raw.split('\n')) {
-            const trimmed = line.trim();
-            if (!trimmed) {
-                continue;
-            }
-            try {
-                const entry = JSON.parse(trimmed);
-                if (entry && typeof entry.seq === 'number') {
-                    this.entries.push(entry);
-                    if (entry.seq >= this.nextSeq) {
-                        this.nextSeq = entry.seq + 1;
-                    }
-                }
-            } catch { /* skip corrupt line */ }
-        }
+        stateDatabase(this.dataRoot);
         this.loaded = true;
         return this;
     }
@@ -154,15 +197,37 @@ export class ChangeLog {
      * @returns {object} The stored entry including seq and ts
      */
     append(change) {
-        const entry = { seq: this.nextSeq++, ts: Date.now(), ...change };
-        this.entries.push(entry);
-        fs.appendFileSync(this.file, JSON.stringify(entry) + '\n', 'utf-8');
+        const db = stateDatabase(this.dataRoot);
+        const entry = { seq: 0, ts: Date.now(), ...change };
+        const insert = db.prepare(`
+            INSERT INTO sync_changes (handle, seq, path, op, hash, size, device_id, ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        db.transaction(() => {
+            const next = Number(getRow(db, 'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM sync_changes WHERE handle = ?', this.handle)?.seq ?? 1);
+            entry.seq = next;
+            insert.run(this.handle, entry.seq, entry.path, entry.op, entry.hash, entry.size, entry.deviceId, entry.ts);
+        })();
         return entry;
+    }
+
+    /**
+     * Every entry, oldest first. Used to rebuild the in-memory index once.
+     * @returns {object[]}
+     */
+    all() {
+        const db = stateDatabase(this.dataRoot);
+        const rows = db.prepare('SELECT seq, path, op, hash, size, device_id, ts FROM sync_changes WHERE handle = ? ORDER BY seq').all(this.handle);
+        return rows.map((row) => {
+            const r = /** @type {any} */ (row);
+            return { seq: r.seq, path: r.path, op: r.op, hash: r.hash, size: r.size, deviceId: r.device_id, ts: r.ts };
+        });
     }
 
     /** Highest seq handed out. */
     currentSeq() {
-        return this.nextSeq - 1;
+        const db = stateDatabase(this.dataRoot);
+        return Number(getRow(db, 'SELECT COALESCE(MAX(seq), 0) AS seq FROM sync_changes WHERE handle = ?', this.handle)?.seq ?? 0);
     }
 
     /**
@@ -172,16 +237,23 @@ export class ChangeLog {
      * @returns {{changes: object[], nextSince: number}} nextSince is where the next page should start
      */
     since(since, limit = 5000) {
-        /** @type {Map<string, object>} */
-        const latest = new Map();
-        for (const entry of this.entries) {
-            if (entry.seq > since) {
-                latest.set(entry.path, entry);
-            }
-        }
-        const changes = [...latest.values()].sort((a, b) => a.seq - b.seq);
+        const db = stateDatabase(this.dataRoot);
+        const rows = db.prepare(`
+            SELECT seq, path, op, hash, size, device_id, ts FROM (
+                SELECT seq, path, op, hash, size, device_id, ts,
+                       ROW_NUMBER() OVER (PARTITION BY path ORDER BY seq DESC) AS rn
+                FROM sync_changes
+                WHERE handle = ? AND seq > ?
+            ) WHERE rn = 1 ORDER BY seq
+        `).all(this.handle, since);
+        /** @type {object[]} */
+        const changes = rows.map((row) => {
+            const r = /** @type {any} */ (row);
+            return { seq: r.seq, path: r.path, op: r.op, hash: r.hash, size: r.size, deviceId: r.device_id, ts: r.ts };
+        });
+        const current = this.currentSeq();
         if (changes.length <= limit) {
-            return { changes, nextSince: this.currentSeq() };
+            return { changes, nextSince: current };
         }
         const page = changes.slice(0, limit);
         return { changes: page, nextSince: page[page.length - 1].seq };
@@ -189,65 +261,70 @@ export class ChangeLog {
 }
 
 /**
- * Hub device registry. File: data/_sync/hub.json
- * { seq: <unused legacy>, devices: { deviceId: { name, tokenHash, created, lastSeen } } }
+ * Hub device registry. Table: sync_devices
+ * { deviceId: { name, tokenHash, created, lastSeen } }
  */
 export class HubRegistry {
-    constructor(file) {
-        this.file = file;
+    /**
+     * @param {string} dataRoot Absolute data root (data/)
+     */
+    constructor(dataRoot) {
+        this.dataRoot = dataRoot;
         /** @type {{devices: Record<string, {name: string, tokenHash: string, created: number, lastSeen: number}>}} */
         this.data = { devices: {} };
-        /** Loaded file signature (mtimeMs + size); reload when it changes (e.g. CLI created a token). */
-        this.loadedSig = null;
+        /** @type {Set<string>} */
+        this.upserted = new Set();
+        /** @type {Set<string>} */
+        this.removed = new Set();
     }
 
     /** @returns {Promise<HubRegistry>} */
     async load() {
-        try {
-            const raw = await fsp.readFile(this.file, 'utf-8');
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed.devices === 'object') {
-                this.data = { devices: parsed.devices };
-            }
-        } catch { /* start empty */ }
-        this.loadedSig = await this.fileSignature();
+        const db = stateDatabase(this.dataRoot);
+        this.data = { devices: {} };
+        this.upserted.clear();
+        this.removed.clear();
+        const rows = db.prepare('SELECT device_id, name, token_hash, created, last_seen FROM sync_devices').all();
+        for (const row of rows) {
+            const r = /** @type {any} */ (row);
+            this.data.devices[r.device_id] = {
+                name: r.name,
+                tokenHash: r.token_hash,
+                created: r.created,
+                lastSeen: r.last_seen,
+            };
+        }
         return this;
     }
 
     /**
-     * If hub.json changed on disk since our last load (CLI `sync-token.js`
-     * writes it directly), re-read it so newly created tokens are honoured
-     * without a hub restart.
+     * Re-read devices (the CLI creates/revokes tokens in another process).
+     * Cheap: the registry has a handful of rows.
      * @returns {Promise<void>}
      */
     async reloadIfChanged() {
-        const sig = await this.fileSignature();
-        if (sig === this.loadedSig) {
-            return;
-        }
         await this.load();
-    }
-
-    /** Cheap stat signature of the registry file; null when it does not exist. */
-    async fileSignature() {
-        try {
-            const st = await fsp.stat(this.file);
-            return `${st.size}:${st.mtimeMs}`;
-        } catch {
-            return null;
-        }
     }
 
     /**
      * Register or refresh a device.
      * @param {string} deviceId
-     * @param {{name?: string, tokenHash?: string}} patch
+     * @param {{name?: string, tokenHash?: string, created?: number}} patch
      */
     upsert(deviceId, patch) {
         const existing = this.data.devices[deviceId] ?? { name: '', tokenHash: '', created: Date.now(), lastSeen: 0 };
         const merged = { ...existing, ...patch, lastSeen: Date.now() };
         this.data.devices[deviceId] = merged;
+        this.upserted.add(deviceId);
+        this.removed.delete(deviceId);
         return merged;
+    }
+
+    /** Remove a device (revoked token). */
+    remove(deviceId) {
+        delete this.data.devices[deviceId];
+        this.removed.add(deviceId);
+        this.upserted.delete(deviceId);
     }
 
     /**
@@ -265,7 +342,30 @@ export class HubRegistry {
     }
 
     async save() {
-        await atomicWriteJson(this.file, this.data);
+        const db = stateDatabase(this.dataRoot);
+        const upsert = db.prepare(`
+            INSERT INTO sync_devices (device_id, name, token_hash, created, last_seen)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(device_id) DO UPDATE SET
+                name = excluded.name, token_hash = excluded.token_hash,
+                created = excluded.created, last_seen = excluded.last_seen
+        `);
+        const remove = db.prepare('DELETE FROM sync_devices WHERE device_id = ?');
+        const upserted = [...this.upserted];
+        const removed = [...this.removed];
+        db.transaction(() => {
+            for (const deviceId of upserted) {
+                const device = this.data.devices[deviceId];
+                if (device) {
+                    upsert.run(deviceId, device.name, device.tokenHash, device.created, device.lastSeen);
+                }
+            }
+            for (const deviceId of removed) {
+                remove.run(deviceId);
+            }
+        })();
+        this.upserted.clear();
+        this.removed.clear();
     }
 }
 

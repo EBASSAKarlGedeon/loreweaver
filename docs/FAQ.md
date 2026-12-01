@@ -10,40 +10,47 @@ rediscovered the hard way.
 ## 1. After wiping/resetting the hub's `data/` folder, my data never re-syncs
 
 **Symptom:** The hub's `data/<handle>/` is empty (or fresh defaults only), but
-the client never pushes anything. Sync reports success. On the hub:
-`data/_sync/changes-<handle>.jsonl` starts at `seq: 1` with `deviceId: "hub"`
-entries (its own fresh bootstrap), and the client's device has only pushed
-files that changed recently.
+the client never pushes anything. Sync reports success. The hub's change log
+(SQLite table `sync_changes`) starts at `seq: 1` with `device_id: "hub"`
+entries (its own fresh bootstrap), and the client has only pushed files that
+changed recently.
 
-**Cause:** Each device keeps a base table — `data/_sync/state-<handle>.json`
-on the client — recording, per file, the hub revision (`hubRev`) it last
-synced. After the hub's data (and change log) is wiped, those revisions point
-into a dead log. Unchanged local files still compare "in sync" against the
-stale table, so the engine sees nothing to push. The client's `lastHubSeq`
-also hops straight to the new log's high-water mark, skipping the hub's
-bootstrap entries.
+**Cause:** Each device keeps a base table in `data/_sync/loreweaver.sqlite`
+(`sync_bases`, plus `sync_base_meta.last_hub_seq` as the watermark). It
+records, per file, the hub revision (`hub_rev`) last synced. After the hub's
+data and journal are wiped, those revisions point into a dead log. Unchanged
+local files still compare "in sync" against the stale table, so the engine
+sees nothing to push. The client's watermark also hops straight to the new
+log's high-water mark, skipping the hub's bootstrap entries.
 
-**Fix — reset the *client's* base table (one full re-push):**
-1. Stop Loreweaver on the client.
-2. Rename its state file away, e.g.
-   `data/_sync/state-default-user.json` → `state-default-user.json.bak`.
+**Fix — reset the *client's* sync database (one full re-push):**
+1. Stop Loreweaver on the client (check the node processes, not just ports:
+   a running scheduler rewrites the database).
+2. Move the client's database away: `data/_sync/loreweaver.sqlite` →
+   `loreweaver.sqlite.bak` (also move `-wal`/`-shm` if present). The whole
+   file is the reset switch; there is no supported partial reset.
 3. Start Loreweaver and let one sync run. With an empty base table every
    local file counts as a local change and is pushed; the hub's identical
    defaults are adopted silently (equal hashes → base update, no conflict),
    `settings.json` goes through the per-key merge, and the worst case is a
-   conflict copy — by design nothing is lost.
+   conflict copy — by design nothing is lost. The client generates a fresh
+   local `deviceId`; the hub still maps the token in `config.yaml` to the
+   device it registered, so nothing needs re-onboarding.
 4. Verify on the hub, e.g. `ls data/default-user/characters/`.
 
 **Do NOT:**
-- Edit only part of the base table. *All* entries carry stale `hubRev` values;
-  any later edit to an untouched file would push a stale revision, get a 409,
-  and produce a spurious conflict copy for a file the hub doesn't even have.
-  Reset the whole file.
-- Reset the client's state file while the app is running — the scheduler
-  rewrites it.
-- Also delete the hub's `hub.json` or device registry — that only invalidates
-  device tokens; it does not fix the stale base tables (and re-registering
-  devices means new tokens on every device).
+- Delete or edit the *hub's* database: it holds the device-token registry and
+  the authoritative change log. Deleting it revokes every token and discards
+  sync history. Back up `loreweaver.sqlite` (with `-wal`/`-shm`) before
+  upgrades instead.
+- Edit only some base rows. *All* entries carry stale `hub_rev` values; later
+  edits to untouched files would push stale revisions, get a 409, and produce
+  spurious conflict copies. Reset the whole database.
+- Reset the database while the app is running.
+- Treat the old `hub.json` / `state-<handle>.json` / `changes-<handle>.jsonl`
+  files as live. They are imported once on first start after the upgrade
+  (recorded in `sync_meta.legacy-sync-import`), then ignored; editing them
+  changes nothing and restoring them over a newer database does nothing.
 
 ## 2. Chat list order is wrong — every synced chat shows the same "modified" time
 

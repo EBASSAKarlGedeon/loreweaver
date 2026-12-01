@@ -55,6 +55,7 @@ describe('sync scheduler', () => {
         const path = await import('node:path');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-sched-'));
         globalThis.DATA_ROOT = dir;
+        const { closeAllDatabases } = await import('../../src/db/index.js');
         try {
             const result = await scheduler.runSyncOnce();
             expect(result).not.toBeNull();
@@ -62,6 +63,7 @@ describe('sync scheduler', () => {
             expect(result.offline).toBe(true);
             expect(result.errors).toEqual([]);
         } finally {
+            closeAllDatabases();
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
@@ -75,12 +77,14 @@ describe('sync scheduler', () => {
         const path = await import('node:path');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-sched2-'));
         globalThis.DATA_ROOT = dir;
+        const { closeAllDatabases } = await import('../../src/db/index.js');
         try {
             const first = scheduler.runSyncOnce();
             const second = await scheduler.runSyncOnce();
             await first;
             expect(second === null || typeof second === 'object').toBe(true);
         } finally {
+            closeAllDatabases();
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });

@@ -41,14 +41,20 @@ Known wrinkle, RESOLVED: `settings.json` mixes UI preferences with a few device-
 
 ## 3. Identity and state
 
-- `deviceId`: random UUID, generated on first run, stored in `data/_sync/device.json`. Never synced.
-- Hub keeps `data/_sync/hub.json`: `{ seq, devices: { <deviceId>: { name, tokenHash, lastSeen } } }`.
-- Every device (including the hub itself) keeps a **base table** `data/_sync/state-<handle>.json`:
-  `{ "<relPath>": { hash, size, mtimeMs, hubRev } }` = the file's state as of the last successful sync. This is the "common ancestor" for 3-way decisions.
-- Hub keeps a **change log** `data/_sync/changes-<handle>.jsonl`, one line per change:
-  `{ seq, path, op: "put"|"delete", hash, size, deviceId, ts }`. `seq` is a hub-assigned, strictly increasing integer. **The hub's `seq` is the only ordering used. Device clocks are never trusted for ordering** (mtime is a tiebreaker for display only).
-- Hub also keeps an index `path -> { hash, size, rev(seq), deleted }` (rebuildable from a full scan).
+- All sync bookkeeping lives in a SQLite database: `data/_sync/loreweaver.sqlite` (WAL mode, plus `-wal`/`-shm`). It is opened with `better-sqlite3` and migrated by `PRAGMA user_version`.
+- **Canonical data stays as files** (`data/<handle>/**`: JSON/JSONL/PNG). The database is a derived index: chat search and other read models can be rebuilt from disk. Sync state is the exception — the journal and base tables are authoritative there, not rebuildable after the fact.
+- `deviceId`: random UUID, generated on first run, stored in `sync_meta` (`deviceId`, `deviceCreated`). Never synced.
+- Hub keeps the device registry in `sync_devices`: `device_id, name, token_hash UNIQUE, created, last_seen`.
+- Every device (including the hub itself) keeps a **base table** in `sync_bases`: `(handle, path, hash, size, mtime_ms, hub_rev)` = each file's state as of the last successful sync. `sync_base_meta.last_hub_seq` stores the per-handle watermark. This is the "common ancestor" for 3-way decisions.
+- Hub keeps a **change log** in `sync_changes`: `(handle, seq, path, op, hash, size, device_id, ts)` with `op` in `put|delete`. `seq` is hub-assigned and strictly increasing per handle. **The hub's `seq` is the only ordering used. Device clocks are never trusted for ordering** (mtime is a tiebreaker for display only).
+- The hub's in-memory index `path -> { hash, size, rev(seq), deleted }` is rebuilt by replaying `sync_changes` in `seq` order, then kept current.
 - Hash = SHA-256 hex of file bytes.
+
+**Upgrading from the JSON/JSONL layout.** On first open, `device.json`, `hub.json`, `state-<handle>.json` and `changes-<handle>.jsonl` are imported once inside one transaction (corrupt lines/files are skipped, `seq` values are preserved), then marked done in `sync_meta.legacy-sync-import`. The old files are left untouched as a rollback reference and are no longer read. Deleting the database afterwards is safe on a client (identity and base table are recreated, the next run re-pushes every local file); on the hub it discards the journal and device tokens, so back it up instead.
+
+`better-sqlite3` is a native module. Normal Node installs use its prebuilt binaries; packaged Electron and Android builds must rebuild it for their ABI (electron-rebuild for Electron, a cross-compiled build for nodejs-mobile). The portable merge core (`src/sync/core.js`) deliberately does not depend on it.
+
+The same database is the intended home for derived read models (chat search, RPG save metadata). Those are not implemented yet; unlike sync bookkeeping they must stay rebuildable from the canonical files.
 
 ## 4. Hub awareness of its own edits
 
@@ -154,12 +160,18 @@ Whole-file last-writer-wins made `settings.json` a perpetual conflict: each devi
 
 New files only, plus two tiny hooks:
 ```
+src/db/
+  index.js        one connection per data root, pragmas, migration runner
+  migrations.js   additive schema versions (PRAGMA user_version)
+  legacy-sync.js  one-time import of pre-SQLite sync state files
 src/sync/
   index.js        start/stop scheduler, reads config, owns the mutex
   scan.js         walk + hash + (size,mtime) hash cache
-  state.js        base table, device.json, hub.json, change log (atomic JSON/JSONL IO)
+  state.js        device identity, base table, device registry, change log (SQLite)
   engine.js       section 6 algorithm
-  merge.js        section 7 rules (chat prefix merge, conflict copies)
+  merge.js        section 7 rules (chat prefix merge); portable, no Node built-ins
+  settings-merge.js  section 7.1 per-key 3-way merge; portable
+  core.js         portable entry point: merge + settings-merge for mobile clients
   transport.js    interface { hello(), changes(since), getFile(path), putFile(path, stream, baseRev), deleteFile(path, baseRev) }
   transport-http.js  implementation talking to the hub; the only file that knows about HTTP
   paths.js        allow list, deny list, path validation (shared by hub and client)

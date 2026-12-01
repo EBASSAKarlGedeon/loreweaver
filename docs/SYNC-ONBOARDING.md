@@ -27,10 +27,10 @@ node sync-token.js create <deviceName> --dataRoot /path/to/hub/data
 - `--dataRoot` is only needed when the CLI's default resolution does not
   match the running server's data root. If in doubt, check how the server
   is launched (`ps aux | grep node`, `systemctl cat <service>`) or
-  `find / -name hub.json 2>/dev/null`.
+  `find / -name loreweaver.sqlite 2>/dev/null`.
 - The token is printed **once**; only its SHA-256 hash is stored. Copy it now.
-- No server restart needed: the hub re-reads `hub.json` when it changes
-  (the CLI writes it directly).
+- No server restart needed: the CLI and the hub share the SQLite registry
+  (`data/_sync/loreweaver.sqlite`), and the hub re-reads it on every request.
 - Verify afterwards with:
 
 ```bash
@@ -132,7 +132,7 @@ message when the status block only shows a count.
 
 | Symptom | Cause / fix |
 |---|---|
-| `hello failed: invalid token` | Token pasted incompletely, wrong data root (CLI and server read different `hub.json` files), or hub not restarted/pulled on the hot-reload fix (>= `634e80200`). Recreate the token with the correct `--dataRoot`. |
+| `hello failed: invalid token` | Token pasted incompletely, or the CLI and the server point at different data roots (different `data/_sync/loreweaver.sqlite`). Recreate the token with the correct `--dataRoot`. |
 | `No devices registered.` from `sync-token.js list` | Normal before the first successful sync, **or** you are looking at the wrong data root — pass `--dataRoot`. |
 | `offline: true` in status | Hub unreachable: Tailscale down, wrong `hubUrl`, hub not running. |
 | `changes failed: ...` / file errors | Hub reachable but transfer failed; paste `lastRun.errors` from `/api/sync-status`. |

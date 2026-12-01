@@ -25,7 +25,6 @@ import {
     ChangeLog,
     HubRegistry,
     sha256Hex,
-    syncStateDir,
 } from '../sync/state.js';
 import { recordSettingsApplied } from '../sync/settings-applied.js';
 import { SETTINGS_PATH } from '../sync/settings-merge.js';
@@ -110,8 +109,7 @@ async function getHandleState(handle, dataRoot) {
     if (handleStates.has(handle)) {
         return handleStates.get(handle);
     }
-    const stateDir = syncStateDir(dataRoot);
-    const changeLog = await new ChangeLog(path.join(stateDir, `changes-${handle}.jsonl`)).load();
+    const changeLog = await new ChangeLog(dataRoot, handle).load();
     const state = {
         handle,
         dataRoot,
@@ -179,7 +177,7 @@ async function ensureIndex(state, deviceId = 'hub') {
     if (state.indexBuilt) {
         return;
     }
-    for (const entry of state.changeLog.entries) {
+    for (const entry of state.changeLog.all()) {
         state.index.set(entry.path, {
             hash: entry.op === 'delete' ? null : entry.hash,
             size: entry.op === 'delete' ? null : entry.size,
@@ -252,8 +250,7 @@ export function resetHubState() {
  */
 export function createSyncRouter(dataRoot, options = {}) {
     const router = express.Router();
-    const registryFile = path.join(syncStateDir(dataRoot), 'hub.json');
-    const registry = new HubRegistry(registryFile);
+    const registry = new HubRegistry(dataRoot);
     let registryLoaded = false;
 
     /**

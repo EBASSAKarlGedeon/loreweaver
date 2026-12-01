@@ -10,6 +10,7 @@ import { createSyncRouter, resetHubState } from '../../src/endpoints/sync.js';
 import { createSyncEngine } from '../../src/sync/engine.js';
 import { createHttpTransport } from '../../src/sync/transport-http.js';
 import { sha256Hex } from '../../src/sync/state.js';
+import { closeAllDatabases, getDatabase } from '../../src/db/index.js';
 import { readSettingsApplied } from '../../src/sync/settings-applied.js';
 
 const tmpRoots = [];
@@ -42,6 +43,7 @@ afterEach(async () => {
         await new Promise(resolve => httpServer.close(resolve));
         httpServer = null;
     }
+    closeAllDatabases();
     while (tmpRoots.length) {
         fs.rmSync(tmpRoots.pop(), { recursive: true, force: true });
     }
@@ -61,13 +63,11 @@ function makeClientDir(name) {
 function registerDevice(deviceId) {
     const dataRoot = tmpRoots[0];
     const token = crypto.randomBytes(32).toString('hex');
-    const hubDir = path.join(dataRoot, '_sync');
-    fs.mkdirSync(hubDir, { recursive: true });
-    const hubFile = path.join(hubDir, 'hub.json');
-    let devices = {};
-    try { devices = JSON.parse(fs.readFileSync(hubFile, 'utf-8')).devices; } catch { /* new */ }
-    devices[deviceId] = { name: deviceId, tokenHash: sha256Hex(token), created: Date.now(), lastSeen: 0 };
-    fs.writeFileSync(hubFile, JSON.stringify({ devices }));
+    getDatabase(dataRoot).prepare(`
+        INSERT INTO sync_devices (device_id, name, token_hash, created, last_seen)
+        VALUES (?, ?, ?, ?, 0)
+        ON CONFLICT(device_id) DO UPDATE SET token_hash = excluded.token_hash
+    `).run(deviceId, deviceId, sha256Hex(token), Date.now());
     return token;
 }
 
@@ -280,12 +280,11 @@ describe('sync engine', () => {
         const r1 = await engine();
         expect(r1.ok).toBe(true);
         expect(r1.pulled).toBe(2);
-        // Corrupt the base table watermark back to 0 but keep entries, so
-        // next run reprocesses; everything should be no-op.
-        const stateFile = path.join(client.dataRoot, '_sync', 'state-default-user.json');
-        const state = JSON.parse(fs.readFileSync(stateFile, 'utf-8'));
-        state.lastHubSeq = 0;
-        fs.writeFileSync(stateFile, JSON.stringify(state));
+        // Roll the base table watermark back to 0 but keep entries, so the
+        // next run reprocesses; everything should be a no-op.
+        getDatabase(client.dataRoot).prepare(
+            'UPDATE sync_base_meta SET last_hub_seq = 0 WHERE handle = ?',
+        ).run('default-user');
         const r2 = await engine();
         expect(r2.ok).toBe(true);
         expect(r2.pushed).toBe(0);

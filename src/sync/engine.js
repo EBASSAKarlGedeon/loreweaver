@@ -127,7 +127,7 @@ export function createSyncEngine(options) {
         }
 
         // 2. Load the base table and scan local files.
-        const base = await new BaseTable(path.join(syncStateDir(dataRoot), `state-${handle}.json`)).load();
+        const base = await new BaseTable(dataRoot, handle).load();
         const local = await scanLocal();
 
         // 3. Fetch remote changes since the last synced seq (paged).

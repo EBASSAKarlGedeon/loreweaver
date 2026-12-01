@@ -9,7 +9,7 @@
  *   hub: take the hub version (Rule B fallback).
  *   local: keep the local version and push it (delete-vs-edit).
  *   manual: cannot auto-merge; keep both and report.
- * @property {Buffer|null} content Content to write (fast-forward result or winning side)
+ * @property {Uint8Array|null} content Content to write (fast-forward result or winning side)
  * @property {string} [headerSource] Which side's header won (for fast-forward)
  */
 
@@ -26,11 +26,11 @@ export function isChatPath(relPath) {
  * Split a chat JSONL buffer into header line + message lines.
  * Tolerates missing or malformed headers: if line 1 is not a chat_metadata
  * object, the whole file is treated as messages.
- * @param {Buffer} buffer
+ * @param {Uint8Array} buffer
  * @returns {{header: string, messages: string[]}}
  */
 export function splitChatLines(buffer) {
-    const text = buffer.toString('utf-8');
+    const text = new TextDecoder().decode(buffer);
     const lines = text.split('\n');
     if (lines.length > 0 && lines[lines.length - 1] === '') {
         lines.pop(); // trailing newline artifact
@@ -55,7 +55,7 @@ export function splitChatLines(buffer) {
  * Rebuild a chat file from a header and message lines.
  * @param {string} header
  * @param {string[]} messages
- * @returns {Buffer}
+ * @returns {Uint8Array}
  */
 export function joinChatLines(header, messages) {
     const parts = [];
@@ -64,7 +64,7 @@ export function joinChatLines(header, messages) {
     } else {
         parts.push(...messages);
     }
-    return Buffer.from(parts.join('\n') + '\n', 'utf-8');
+    return new TextEncoder().encode(parts.join('\n') + '\n');
 }
 
 /**
@@ -72,9 +72,9 @@ export function joinChatLines(header, messages) {
  * If one version's message lines are a strict prefix of the other's, the
  * longer side wins (the "continued on another device" case). Header comes
  * from the winning side. Otherwise null (no auto-merge possible).
- * @param {Buffer} localBuffer
- * @param {Buffer} hubBuffer
- * @returns {null | {action: 'fast-forward', content: Buffer, winner: 'local'|'hub', reason: 'prefix-local'|'prefix-hub'|'equal'}}
+ * @param {Uint8Array} localBuffer
+ * @param {Uint8Array} hubBuffer
+ * @returns {null | {action: 'fast-forward', content: Uint8Array, winner: 'local'|'hub', reason: 'prefix-local'|'prefix-hub'|'equal'}}
  */
 export function chatPrefixMerge(localBuffer, hubBuffer) {
     const local = splitChatLines(localBuffer);
@@ -109,8 +109,8 @@ export function chatPrefixMerge(localBuffer, hubBuffer) {
 /**
  * Full merge entry point for one conflicted path. Returns a plan for the engine.
  * @param {string} relPath
- * @param {Buffer|null} localBuffer null = deleted locally
- * @param {Buffer|null} hubBuffer null = deleted on hub
+ * @param {Uint8Array|null} localBuffer null = deleted locally
+ * @param {Uint8Array|null} hubBuffer null = deleted on hub
  * @returns {MergePlan}
  */
 export function planMerge(relPath, localBuffer, hubBuffer) {
