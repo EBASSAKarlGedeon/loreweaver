@@ -59,6 +59,16 @@ npm install
 (If the repo is private, git will prompt for credentials — a fine-grained
 personal access token works.)
 
+**Android/native SQLite caveat (since the SQLite migration).** Sync state now
+needs a SQLite driver. `better-sqlite3` ships prebuilt binaries for Windows,
+macOS and glibc/musl Linux, but **not Android/Termux**, and the repo's
+`.npmrc` sets `ignore-scripts=true`, so nothing is compiled automatically. The
+server still starts (the driver is loaded lazily), but every sync run fails
+with `SQLite driver unavailable` until the module is built from source for
+Android; node-gyp there needs a patched `android_ndk_path` (see
+https://github.com/WiseLibs/better-sqlite3/issues/857). Keep the Termux client
+on the pre-SQLite commit until this is solved.
+
 ### Windows / Linux
 
 Install Node >= 20, Tailscale, clone the repo, `npm install`. Nothing else.

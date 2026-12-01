@@ -6,10 +6,25 @@
 // device registry), which is authoritative here.
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
 import { MIGRATIONS } from './migrations.js';
 
-/** @type {Map<string, Database.Database>} */
+/** @typedef {import('better-sqlite3').Database} SqliteDatabase */
+
+// Load the native driver lazily-enough: a missing binary (e.g. Termux/Android,
+// where better-sqlite3 ships no prebuild) must not take the whole server down
+// at import time. Only sync features fail, with a clear message.
+/** @type {typeof import('better-sqlite3') | null} */
+let DatabaseCtor = null;
+/** @type {Error | null} */
+let driverError = null;
+try {
+    DatabaseCtor = createRequire(import.meta.url)('better-sqlite3');
+} catch (error) {
+    driverError = /** @type {Error} */ (error);
+}
+
+/** @type {Map<string, import('better-sqlite3').Database>} */
 const connections = new Map();
 
 /**
@@ -24,7 +39,7 @@ export function databaseFile(dataRoot) {
 /**
  * Open (or reuse) the index database for a data root and run migrations.
  * @param {string} dataRoot
- * @returns {Database.Database}
+ * @returns {SqliteDatabase}
  */
 export function getDatabase(dataRoot) {
     const file = databaseFile(dataRoot);
@@ -32,8 +47,11 @@ export function getDatabase(dataRoot) {
     if (existing) {
         return existing;
     }
+    if (!DatabaseCtor) {
+        throw new Error(`SQLite driver unavailable: ${driverError?.message ?? 'better-sqlite3 did not load'}. Rebuild it for this platform (see docs/SYNC-ONBOARDING.md).`);
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const db = new Database(file);
+    const db = new DatabaseCtor(file);
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
     db.pragma('busy_timeout = 5000');
@@ -66,7 +84,7 @@ export function closeAllDatabases() {
 
 /**
  * Run pending migrations. Each step commits with its user_version bump.
- * @param {Database.Database} db
+ * @param {SqliteDatabase} db
  */
 function migrate(db) {
     const current = Number(db.pragma('user_version', { simple: true }));

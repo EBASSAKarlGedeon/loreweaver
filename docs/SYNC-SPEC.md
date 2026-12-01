@@ -52,7 +52,7 @@ Known wrinkle, RESOLVED: `settings.json` mixes UI preferences with a few device-
 
 **Upgrading from the JSON/JSONL layout.** On first open, `device.json`, `hub.json`, `state-<handle>.json` and `changes-<handle>.jsonl` are imported once inside one transaction (corrupt lines/files are skipped, `seq` values are preserved), then marked done in `sync_meta.legacy-sync-import`. The old files are left untouched as a rollback reference and are no longer read. Deleting the database afterwards is safe on a client (identity and base table are recreated, the next run re-pushes every local file); on the hub it discards the journal and device tokens, so back it up instead.
 
-`better-sqlite3` is a native module. Normal Node installs use its prebuilt binaries; packaged Electron and Android builds must rebuild it for their ABI (electron-rebuild for Electron, a cross-compiled build for nodejs-mobile). The portable merge core (`src/sync/core.js`) deliberately does not depend on it.
+`better-sqlite3` is a native module. Normal Node installs use its prebuilt binaries (win32/darwin/glibc/musl linux); Android/Termux has none, and packaged Electron/Android builds must rebuild it for their ABI (electron-rebuild for Electron, a cross-compiled build for nodejs-mobile). The driver is loaded lazily, so a missing binary only disables sync instead of preventing the server from starting. The portable merge core (`src/sync/core.js`) deliberately does not depend on it.
 
 The same database is the intended home for derived read models (chat search, RPG save metadata). Those are not implemented yet; unlike sync bookkeeping they must stay rebuildable from the canonical files.
 
