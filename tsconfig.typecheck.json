@@ -1,0 +1,24 @@
+{
+    // Incremental type gate for `npm run typecheck` (CI: pr-checks.yml).
+    // Only files that opt in with `// @ts-check` are checked. Imported legacy
+    // JavaScript is still parsed and inferred, but not reported on, so strict
+    // checking can grow file by file without freezing new code.
+    // `jsconfig.json` remains the editor-wide config for the legacy sources.
+    "compilerOptions": {
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "types": ["node"],
+        "allowJs": true,
+        "checkJs": false,
+        "strict": true,
+        "noEmit": true,
+        "skipLibCheck": true,
+        "resolveJsonModule": true,
+        "esModuleInterop": true,
+        "forceConsistentCasingInFileNames": true
+    },
+    "include": ["src/**/*.js", "server.js", "plugins.js"],
+    "exclude": ["node_modules", "dist", "data", "backups", "src/tokenizers"]
+}

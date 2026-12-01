@@ -29,6 +29,15 @@ import {
 } from '../sync/state.js';
 import { recordSettingsApplied } from '../sync/settings-applied.js';
 import { SETTINGS_PATH } from '../sync/settings-merge.js';
+import {
+    handleOrDefault,
+    sinceOrZero,
+    limitOrDefault,
+    baseRevOrZero,
+    mtimeMsSchema,
+    helloBodySchema,
+    parseRequestValue,
+} from '../sync/validation.js';
 
 const SYNC_CONFIG = {
     get maxFileBytes() {
@@ -76,8 +85,6 @@ function readBool(key) {
 const handleStates = new Map();
 /** Serialises mutation + change-log writes per handle. @type {Map<string, Promise<void>>} */
 const handleLocks = new Map();
-/** Maps scanned directory root -> result, to assemble the full current state. */
-const perDirScanCache = new Map();
 
 /**
  * Run a function while holding the per-handle lock (no concurrent rescan/write).
@@ -262,7 +269,7 @@ export function createSyncRouter(dataRoot, options = {}) {
             // last request — it writes hub.json directly, bypassing us.
             await registry.reloadIfChanged();
         }
-        const header = String(request.headers['authorization'] ?? '');
+        const header = String(request.headers.authorization ?? '');
         if (!header.startsWith('Bearer ')) {
             response.status(401).json({ error: 'missing token' });
             return;
@@ -284,12 +291,13 @@ export function createSyncRouter(dataRoot, options = {}) {
      * @type {(request: express.Request, response: express.Response) => string | null}
      */
     function getHandle(request, response) {
-        const handle = String(request.query.handle ?? 'default-user');
-        // Path-safety: handle must not contain separators (it is a single directory name).
-        if (!/^[a-zA-Z0-9_-]+$/.test(handle)) {
+        const parsed = parseRequestValue(handleOrDefault, request.query.handle);
+        if (!parsed.ok) {
             response.status(400).json({ error: 'invalid handle' });
             return null;
         }
+        // Path-safety: the schema above allows a single directory name only.
+        const handle = parsed.value;
         if (!fs.existsSync(path.join(dataRoot, handle))) {
             // Fresh hub: create the user directory (charset is validated above).
             fs.mkdirSync(path.join(dataRoot, handle), { recursive: true });
@@ -304,9 +312,14 @@ export function createSyncRouter(dataRoot, options = {}) {
             return;
         }
         const deviceId = response.locals.deviceId;
+        const body = parseRequestValue(helloBodySchema, request.body);
+        if (!body.ok) {
+            response.status(400).json({ error: 'invalid body' });
+            return;
+        }
         const patch = {};
-        if (typeof request.body?.name === 'string' && request.body.name.trim() !== '') {
-            patch.name = request.body.name.slice(0, 100);
+        if (body.value?.name) {
+            patch.name = body.value.name.slice(0, 100);
         }
         registry.upsert(deviceId, patch);
         await registry.save();
@@ -325,19 +338,23 @@ export function createSyncRouter(dataRoot, options = {}) {
         if (handle === null) {
             return;
         }
-        const since = Number(request.query.since ?? 0);
-        if (!Number.isFinite(since) || since < 0) {
+        const since = parseRequestValue(sinceOrZero, request.query.since);
+        if (!since.ok) {
             response.status(400).json({ error: 'invalid since' });
             return;
         }
-        const limit = Math.min(5000, Math.max(1, Number(request.query.limit ?? 5000)));
+        const limit = parseRequestValue(limitOrDefault, request.query.limit);
+        if (!limit.ok) {
+            response.status(400).json({ error: 'invalid limit' });
+            return;
+        }
         const state = await withHandleLock(handle, async () => {
             const s = await getHandleState(handle, dataRoot);
             await ensureIndex(s, 'hub');
             await applyLocalDrift(s, 'hub');
             return s;
         });
-        const { changes, nextSince } = state.changeLog.since(since, limit);
+        const { changes, nextSince } = state.changeLog.since(since.value, limit.value);
         response.json({ hubSeq: state.changeLog.currentSeq(), changes, nextSince });
     });
 
@@ -404,8 +421,8 @@ export function createSyncRouter(dataRoot, options = {}) {
             response.status(400).json({ error: err.message });
             return;
         }
-        const baseRev = Number(request.query.baseRev ?? 0);
-        if (!Number.isFinite(baseRev) || baseRev < 0) {
+        const baseRev = parseRequestValue(baseRevOrZero, request.query.baseRev);
+        if (!baseRev.ok) {
             response.status(400).json({ error: 'invalid baseRev' });
             return;
         }
@@ -419,11 +436,12 @@ export function createSyncRouter(dataRoot, options = {}) {
         // malformed; allowed a little clock skew into the future.
         let mtimeMs;
         if (request.query.mtimeMs !== undefined) {
-            mtimeMs = Number(request.query.mtimeMs);
-            if (!Number.isFinite(mtimeMs) || mtimeMs <= 0 || mtimeMs > Date.now() + 5 * 60 * 1000) {
+            const parsed = parseRequestValue(mtimeMsSchema, request.query.mtimeMs);
+            if (!parsed.ok || parsed.value > Date.now() + 5 * 60 * 1000) {
                 response.status(400).json({ error: 'invalid mtimeMs' });
                 return;
             }
+            mtimeMs = parsed.value;
         }
 
         // Read the body (bounded).
@@ -452,7 +470,7 @@ export function createSyncRouter(dataRoot, options = {}) {
             const sameContent = idx && !idx.deleted && idx.hash === actualHash;
 
             // Optimistic check: conflict if the hub moved on since baseRev and content differs.
-            if (!sameContent && currentRev > baseRev) {
+            if (!sameContent && currentRev > baseRev.value) {
                 return { conflict: true, rev: currentRev, hash: idx?.hash ?? null, deleted: idx?.deleted ?? false };
             }
 
@@ -521,8 +539,8 @@ export function createSyncRouter(dataRoot, options = {}) {
             response.status(400).json({ error: err.message });
             return;
         }
-        const baseRev = Number(request.query.baseRev ?? 0);
-        if (!Number.isFinite(baseRev) || baseRev < 0) {
+        const baseRev = parseRequestValue(baseRevOrZero, request.query.baseRev);
+        if (!baseRev.ok) {
             response.status(400).json({ error: 'invalid baseRev' });
             return;
         }
@@ -546,7 +564,7 @@ export function createSyncRouter(dataRoot, options = {}) {
             }
 
             const sameContent = idx && idx.hash !== null;
-            if (sameContent && currentRev > baseRev) {
+            if (sameContent && currentRev > baseRev.value) {
                 return { conflict: true, rev: currentRev, hash: idx.hash };
             }
 

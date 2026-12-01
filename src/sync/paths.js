@@ -1,3 +1,4 @@
+// @ts-check
 // Loreweaver sync: path validation, allow/deny lists.
 // Shared by the sync engine (client) and the hub router.
 import path from 'node:path';
@@ -101,7 +102,7 @@ export function normalizeSyncPath(relPath) {
  * Check whether a normalised sync path is allowed by the allow/deny lists.
  * Assumes the input already passed normalizeSyncPath.
  * @param {string} relPath Normalised sync path
- * @param {(string[]) => boolean} [isAllowedDir] Optional extra allow-list filter (receives the first segment)
+ * @param {(dir: string) => boolean} [isAllowedDir] Optional extra allow-list filter (receives the first path segment)
  * @param {{allowExtensions?: boolean, allowSecrets?: boolean}} [options] Opt-ins that widen the deny list:
  *   allowExtensions lets 'extensions/**' sync (spec Q2), allowSecrets lets 'secrets.json'
  *   sync (explicitly opt-in; the spec default keeps API keys per-device).
@@ -150,7 +151,7 @@ export function isSyncPathAllowed(relPath, isAllowedDir, options) {
 /**
  * Validate and normalise a raw sync path, checking the allow/deny lists.
  * @param {string} relPath Raw path as received over the wire
- * @param {(string[]) => boolean} [isAllowedDir] Optional extra allow-list filter
+ * @param {(dir: string) => boolean} [isAllowedDir] Optional extra allow-list filter
  * @param {{allowExtensions?: boolean, allowSecrets?: boolean}} [options] Opt-ins widening the deny list
  * @returns {string} Normalised path
  * @throws {Error} If the path is malformed or not allowed
