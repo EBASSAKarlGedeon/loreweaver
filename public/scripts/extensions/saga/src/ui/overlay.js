@@ -76,20 +76,21 @@ export function cardHtml(card, { compact = false } = {}) {
         </article>`;
 }
 
-export function arcHtml(arc, { compact = false } = {}) {
+export function arcHtml(arc, { compact = false, busy = false } = {}) {
     const id = escapeHtml(arc.id);
     const range = escapeHtml(formatRange(arc.from, arc.to));
     if (arc.deleted) {
-        const words = Number(arc.deletedWords) || 0;
+        // deleteArc records the original word count on the tombstone.
+        const words = Math.max(0, Number(arc.deletedWords) || 0);
         return `
         <article class='saga-arc saga-arc--deleted' data-arc-id='${id}'>
             <div class='saga-arc-head'>
-                <div><span class='saga-badge saga-badge--arc saga-badge--deleted'>Chapter</span> <strong>${escapeHtml(arc.deletedTitle || 'Deleted chapter')}</strong></div>
-                <span class='saga-muted'>${range}</span>
+                <div><span class='saga-badge saga-badge--arc saga-badge--deleted'>Deleted</span> <strong>${escapeHtml(arc.deletedTitle || arc.title || 'Chapter')}</strong></div>
+                <span class='saga-muted'>${range}${words ? ` · was ${words} words` : ''}</span>
             </div>
-            <p class='saga-muted'>Deleted ${words ? `(${words} words)` : ''}. This range is not recalled, and a new scan covers it again.</p>
+            <p class='saga-muted'>No longer recalled. Regenerate re-reads ${range} and writes a fresh chapter in its place; the next rollup may fold the range into a later chapter instead.</p>
             <div class='saga-card-actions'>
-                <button type='button' data-action='arc-delete-undo' data-id='${id}'>Undo delete</button>
+                <button type='button' data-action='arc-regenerate' data-id='${id}'${busy ? ' disabled' : ''} title='Re-read this range and write the chapter again'>${busy ? 'Regenerating…' : 'Regenerate'}</button>
             </div>
         </article>`;
     }
@@ -215,7 +216,7 @@ function chaptersView(state, view) {
     const empty = active.length
         ? ''
         : (state.arcs.length
-            ? `No active chapters.${archived.length ? ' Archived chapters can be unarchived below.' : ''}${deleted.length && !archived.length ? ' Deleted chapters are listed below and can be undone.' : ''}`
+            ? `No active chapters.${archived.length ? ' Archived chapters can be unarchived below.' : ''}${deleted.length && !archived.length ? ' Deleted chapters are listed below and can be regenerated.' : ''}`
             : 'No chapters yet. Scan a few messages and Saga will close the first chapter.');
     const toolbar = (archived.length || deleted.length)
         ? `<div class='saga-toolbar saga-chapter-toolbar'>
@@ -233,8 +234,8 @@ function chaptersView(state, view) {
     const deletedPanel = view0.deletedOpen && deleted.length
         ? `<section class='saga-section saga-archived-section'>
             <h4>Deleted chapters</h4>
-            <p class='saga-help'>A deleted chapter keeps its range so the scan does not repeat it. Undo restores the title and recap.</p>
-            <div class='saga-arcs'>${deleted.map(arc => arcHtml(arc, { compact: true })).join('')}</div>
+            <p class='saga-help'>A deleted chapter keeps its range and title so it can be regenerated. Regenerate re-reads those messages and writes a fresh chapter over the same range with the memories you have now.</p>
+            <div class='saga-arcs'>${deleted.map(arc => arcHtml(arc, { busy: view0.regenerating === arc.id })).join('')}</div>
         </section>`
         : '';
     return `

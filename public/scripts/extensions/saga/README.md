@@ -43,7 +43,7 @@ Every memory kind has a tinted badge in `class="saga-card-badges"`. The colour i
 
 State badges (Review, Private, Pinned, Stale, Scene-bound, Open) stay neutral or semantic so they never compete with the kind colour.
 
-Every chapter carries **Edit**, **Archive**, and **Delete**; archived chapters move to an Archived panel behind the toolbar and offer **Unarchive**. Delete leaves a tombstone (title and word count kept, text cleared) so the "already read" cursor never moves backwards, and the Deleted panel offers **Undo** — the chapter title comes back, its text does not. Rescanning that range writes a fresh chapter over the tombstone.
+Every chapter carries **Edit**, **Archive**, and **Delete**; archived chapters move to an Archived panel behind the toolbar and offer **Unarchive**. Delete leaves a tombstone (title and message range kept, recap cleared) so the "already read" cursor never moves backwards. The Deleted panel lists every tombstone with a **Regenerate** button: it re-reads exactly that range, builds the recap from the memories that exist now, and restores the chapter in place under the same id and range. Regenerating never moves the scan cursors. If you skip it, the next rollup may fold the range into a later chapter, and the tombstone disappears then.
 
 Every memory card carries **Edit** (with **Save**, **Archive**, **Unarchive**, and **Delete** inside the editor). Delete asks for confirmation and also removes the cross-chat copy when the card lives in the vault.
 
@@ -100,7 +100,7 @@ Extraction defaults to `2`. The user can raise or lower importance while editing
 3. **Active** — eligible for retrieval and injection.
 4. **Superseded** — replaced by a newer record; kept for history and provenance.
 5. **Archived** — intentionally retired, never silently deleted by extraction. Reversible at any time.
-6. **Deleted** — removed by the user. A chapter leaves a tombstone; a card is removed outright. Neither is ever re-created automatically.
+6. **Deleted** — removed by the user. A chapter leaves a tombstone that can be regenerated on demand; a card is removed outright. Nothing is re-created automatically, but an unregenerated chapter range can be absorbed by the next rollup.
 
 Editing a message, swiping, or deleting marks affected cards and chapters stale. Stale records are excluded from injection until they are edited, approved, or rebuilt. Deleting a message shifts later evidence indices rather than leaving broken links.
 

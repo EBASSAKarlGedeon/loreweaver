@@ -3,7 +3,7 @@
 
 import { addArc, addCards } from './store.js';
 import { estimateTokens, nowIso, safeInt, safeStr, truncate } from './util.js';
-import { isKindEnabled, normalizeArc, normalizeCard } from './schema.js';
+import { isKindEnabled, normalizeArc, normalizeCard, regenerateArc } from './schema.js';
 import { buildArcMessages, buildExtractionMessages, buildPromiseMessages, extractContent, hasPromiseLanguage, parseJsonObject, repairMessages } from './prompt.js';
 
 const SIMPLE_KIND_ALIASES = new Map([
@@ -336,6 +336,38 @@ export async function runArc({ transport, profileId, context, state, from, to, m
             lastError: '',
         },
         arc,
+    };
+}
+
+// Re-summarizes the exact range a tombstone covers, using the current card set.
+// The cursors are untouched: the range was already read, this only rebuilds its recap.
+export async function regenerateChapter({ transport, profileId, context, state, id, maxTokens = 1600, signal = null, disabledKinds = [] }) {
+    const tombstone = (state?.arcs || []).find(item => item.id === id);
+    if (!tombstone) return { ok: false, error: 'Chapter not found.' };
+    if (!tombstone.deleted) return { ok: false, error: 'Chapter is not deleted.' };
+    const from = Math.max(0, safeInt(tombstone.from, 0));
+    const to = Math.max(from, safeInt(tombstone.to, from));
+    const messages = arcMessagesFor({ chat: context?.chat, state, from, to });
+    const parsed = await requestJson({
+        transport, profileId, messages, maxTokens, signal, kind: 'arc',
+        shape: value => value && typeof value === 'object' && safeStr(value.text) ? [value] : [],
+    });
+    const text = truncate(safeStr(parsed?.text ?? parsed?.summary), 1800);
+    if (!text) throw new Error('The chapter recap was empty.');
+    const cards = (state.cards || []).filter(card => card.from >= from && card.to <= to && card.audience !== 'private'
+        && isKindEnabled(card.kind, disabledKinds));
+    const result = regenerateArc(state, id, {
+        title: safeStr(parsed?.title) || tombstone.deletedTitle || `Chapter ${from + 1}`,
+        text,
+        cardIds: cards.map(card => card.id),
+        characters: Array.isArray(parsed?.characters) ? parsed.characters : [],
+        tokens: estimateTokens(text),
+    });
+    if (!result.ok) return result;
+    return {
+        ok: true,
+        arc: result.arc,
+        state: { ...state, arcs: state.arcs, lastRunAt: nowIso(), lastError: '' },
     };
 }
 

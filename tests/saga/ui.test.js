@@ -146,18 +146,25 @@ test('archived chapters are listed separately and can be unarchived', () => {
     assert.doesNotMatch(open, /They arrived\./);
 });
 
-test('deleted chapters show a tombstone with undo', () => {
+test('deleted chapters show a tombstone with regenerate', () => {
     const buried = normalizeState({
         cards: [],
         arcs: [{ id: 'a1', title: 'Arrival', text: 'They arrived.', from: 0, to: 2, deleted: true, deletedTitle: 'Arrival', deletedWords: 2 }],
     });
     const closed = overlayHtml({ state: buried, view: view({ tab: 'chapters' }), injection: injection(), settings: {} });
     assert.match(closed, /Deleted chapters \(1\)/);
-    assert.doesNotMatch(closed, /data-action='arc-delete-undo'/);
+    assert.doesNotMatch(closed, /data-action='arc-regenerate'/);
     const open = overlayHtml({ state: buried, view: view({ tab: 'chapters', deletedOpen: true }), injection: injection(), settings: {} });
-    assert.match(open, /data-action='arc-delete-undo' data-id='a1'>Undo delete</);
+    assert.match(open, /data-action='arc-regenerate' data-id='a1'[^>]*>Regenerate</);
+    assert.doesNotMatch(open, /arc-delete-undo/);
     assert.match(open, /saga-arc--deleted/);
+    assert.match(open, /Arrival/);
+    assert.match(open, /messages 1–3/);
+    assert.match(open, /messages 1–3/);
     assert.doesNotMatch(open, /They arrived\./);
+    const busy = overlayHtml({ state: buried, view: view({ tab: 'chapters', deletedOpen: true, regenerating: 'a1' }), injection: injection(), settings: {} });
+    assert.match(busy, /data-action='arc-regenerate' data-id='a1' disabled title=/);
+    assert.match(busy, /Regenerating…/);
 });
 
 test('the chapter editor is a form with save and delete', () => {

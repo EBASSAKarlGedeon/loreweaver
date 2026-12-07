@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    arcWindow, nextWindow, runArc, runExtraction, validateCards,
+    arcWindow, nextWindow, regenerateChapter, runArc, runExtraction, validateCards,
 } from '../../public/scripts/extensions/saga/src/extract.js';
 import { parseJsonObject, repairMessages } from '../../public/scripts/extensions/saga/src/prompt.js';
-import { normalizeState } from '../../public/scripts/extensions/saga/src/schema.js';
+import { deleteArc, normalizeCard, normalizeState } from '../../public/scripts/extensions/saga/src/schema.js';
 
 function chat() {
     return [
@@ -202,6 +202,47 @@ test('runArc stores a public chapter and advances its index', async () => {
     assert.equal(result.state.arcs.length, 1);
     assert.equal(result.state.arcs[0].title, 'The Gate');
     assert.equal(result.state.lastArcIndex, 4);
+});
+
+test('regenerateChapter rebuilds a tombstone over its own range with the current cards', async () => {
+    const transport = async () => JSON.stringify({ title: 'The Gate, again', text: 'Alice opens the gate.', characters: ['Alice'] });
+    const state = normalizeState({
+        lastExtractedIndex: 9,
+        lastArcIndex: 4,
+        cards: [
+            normalizeCard({ id: 'c-in', kind: 'event', title: 'Gate', text: 'The gate opened.', evidence: [{ message: 2 }], from: 2, to: 2 }),
+            normalizeCard({ id: 'c-private', kind: 'event', title: 'Badge', text: 'Secret badge.', audience: 'private', knowers: ['Alice'], evidence: [{ message: 3 }], from: 3, to: 3 }),
+            normalizeCard({ id: 'c-out', kind: 'event', title: 'Later', text: 'Later.', evidence: [{ message: 8 }], from: 8, to: 8 }),
+        ],
+        arcs: [{ id: 'a1', title: 'Arrival', text: 'They arrived.', from: 0, to: 4 }],
+    });
+    deleteArc(state, 'a1');
+    const result = await regenerateChapter({ transport, profileId: 'p', context: { chat: chat() }, state, id: 'a1' });
+    assert.equal(result.ok, true);
+    const arc = result.state.arcs[0];
+    assert.equal(arc.id, 'a1');
+    assert.equal(arc.deleted, false);
+    assert.equal(arc.from, 0);
+    assert.equal(arc.to, 4);
+    assert.equal(arc.title, 'The Gate, again');
+    assert.equal(arc.text, 'Alice opens the gate.');
+    assert.deepEqual(arc.cardIds, ['c-in'], 'only public cards inside the range are cited');
+    assert.equal(result.state.lastArcIndex, 4, 'regeneration never moves the arc cursor');
+    assert.equal(result.state.lastExtractedIndex, 9, 'regeneration never moves the scan cursor');
+});
+
+test('regenerateChapter reports missing, live, and failed chapters without touching state', async () => {
+    const state = normalizeState({ arcs: [{ id: 'a1', title: 'Arrival', text: 'Text.', from: 0, to: 4 }] });
+    const missing = await regenerateChapter({ transport: async () => '{}', profileId: 'p', context: { chat: chat() }, state, id: 'nope' });
+    assert.equal(missing.ok, false);
+    const live = await regenerateChapter({ transport: async () => '{}', profileId: 'p', context: { chat: chat() }, state, id: 'a1' });
+    assert.equal(live.ok, false);
+    deleteArc(state, 'a1');
+    await assert.rejects(() => regenerateChapter({
+        transport: async () => JSON.stringify({ title: 'Empty', text: '' }),
+        profileId: 'p', context: { chat: chat() }, state, id: 'a1',
+    }));
+    assert.equal(state.arcs[0].deleted, true, 'a failed recap leaves the tombstone in place');
 });
 
 test('windows honor batch size and chapter interval', () => {

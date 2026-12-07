@@ -10,9 +10,9 @@ import {
     currentOwner, findCardOwner, handleMessageDeleted, loadChatState, loadVault, markMessageChanged,
     mergeVaultCards, promoteCard, saveChatState, saveVault, setArcArchived, updateVaultCard,
 } from './src/store.js';
-import { arcWindow, nextWindow, runArc, runExtraction } from './src/extract.js';
+import { arcWindow, nextWindow, regenerateChapter, runArc, runExtraction } from './src/extract.js';
 import { buildInjection, emptyInjection, povOptions } from './src/context.js';
-import { downloadJson, escapeHtml, estimateTokens, nowIso, readFileAsText, safeStr, truncate } from './src/util.js';
+import { downloadJson, escapeHtml, estimateTokens, nowIso, readFileAsText, safeInt, safeStr, truncate } from './src/util.js';
 import { overlayHtml } from './src/ui/overlay.js';
 
 const EXTENSION = 'saga';
@@ -41,6 +41,7 @@ const view = {
     editingKind: null,
     archivedOpen: false,
     deletedOpen: false,
+    regenerating: null,
     busy: false,
     scanning: false,
     status: '',
@@ -114,6 +115,7 @@ function loadChat() {
     view.editingKind = null;
     view.archivedOpen = false;
     view.deletedOpen = false;
+    view.regenerating = null;
     view.query = '';
     view.kind = 'all';
     view.filter = 'all';
@@ -788,7 +790,7 @@ function removeArc(id, { confirmText } = {}) {
     const arc = state.arcs.find(item => item.id === id);
     if (!arc || arc.deleted) return;
     const label = arc.title || 'this chapter';
-    if (!globalThis.confirm?.(confirmText || `Delete "${label}"? Its recap stops being recalled. You can undo from Deleted chapters.`)) return;
+    if (!globalThis.confirm?.(confirmText || `Delete "${label}"? Its recap stops being recalled. You can regenerate the range from Deleted chapters.`)) return;
     const result = deleteArc(state, id);
     if (!result.ok) {
         notify(result.error, 'warning');
@@ -800,21 +802,66 @@ function removeArc(id, { confirmText } = {}) {
     updatePrompt();
     renderOverlay();
     renderSettings();
-    notify(`Chapter deleted. Undo it from Deleted chapters.`, 'success');
+    notify('Chapter deleted. Regenerate it from Deleted chapters.', 'success');
 }
 
-function undoArcDelete(id) {
+// Rebuilds a deleted chapter over its own range. The LLM call can fail or be
+// aborted; nothing is written to the tombstone until a recap comes back.
+async function regenerateChapterArc(id) {
     const arc = state.arcs.find(item => item.id === id);
     if (!arc || !arc.deleted) return;
-    arc.deleted = false;
-    arc.title = safeStr(arc.deletedTitle) || 'Untitled chapter';
-    arc.deletedTitle = '';
-    arc.deletedWords = 0;
-    arc.updatedAt = nowIso();
-    saveState();
-    updatePrompt();
+    if (runBusy) {
+        notify('Saga is already reading messages.', 'warning');
+        return;
+    }
+    if (!profileId()) {
+        notify('No supported connection profile. Choose one in Saga settings.', 'warning');
+        return;
+    }
+    runBusy = true;
+    view.regenerating = id;
+    view.busy = true;
+    view.status = `Regenerating chapter ${formatChapterRange(arc)}…`;
     renderOverlay();
-    notify('Chapter restored.', 'success');
+    renderSettings();
+    abortController = new AbortController();
+    try {
+        const result = await regenerateChapter({
+            transport,
+            profileId: profileId(),
+            context: ctx(),
+            state,
+            id,
+            signal: abortController.signal,
+            disabledKinds: settings.disabledKinds,
+        });
+        if (!result.ok) {
+            notify(result.error || 'The chapter could not be regenerated.', 'warning');
+            return;
+        }
+        state = result.state;
+        saveState();
+        updatePrompt();
+        notify('Chapter regenerated.', 'success');
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            notify(`Chapter not regenerated: ${errorText(error)}`, 'warning');
+            console.warn(LOG, 'chapter regeneration failed', error);
+        }
+    } finally {
+        runBusy = false;
+        view.regenerating = null;
+        view.busy = false;
+        abortController = null;
+        renderOverlay();
+        renderSettings();
+    }
+}
+
+function formatChapterRange(arc) {
+    const from = safeInt(arc?.from, 0) + 1;
+    const to = safeInt(arc?.to, from - 1) + 1;
+    return from === to ? `message ${from}` : `messages ${from}–${to}`;
 }
 
 function setArcArchive(id, archived) {
@@ -1044,8 +1091,8 @@ function onRootClick(event) {
         setArcArchive(id, false);
     } else if (action === 'arc-delete') {
         removeArc(id);
-    } else if (action === 'arc-delete-undo') {
-        undoArcDelete(id);
+    } else if (action === 'arc-regenerate') {
+        regenerateChapterArc(id);
     } else if (action === 'arc-editor-cancel') {
         view.arcEditing = null;
         renderOverlay();

@@ -1,7 +1,7 @@
 // Saga's storage contract. Everything that reaches chat metadata passes through
 // these normalizers, so old or partially-written data cannot break the UI.
 
-import { clamp, nowIso, safeInt, safeStr, tokenize, uid } from './util.js';
+import { clamp, estimateTokens, nowIso, safeInt, safeStr, tokenize, uid } from './util.js';
 
 export const STATE_VERSION = 1;
 export const CARD_KINDS = [
@@ -287,6 +287,33 @@ export function deleteArc(state, id, { now = nowIso() } = {}) {
         cardIds: [],
         deletedTitle: arc.title,
         deletedWords: (arc.text || '').split(/\s+/).filter(Boolean).length,
+        updatedAt: now,
+    });
+    return { ok: true, arc };
+}
+
+// Undeletes a tombstone in place: the same arc id and the same from/to range are
+// reused, so a regenerated chapter lands exactly where its predecessor was. Returns
+// the tombstone untouched (ok:false) when the id is unknown or already live.
+export function regenerateArc(state, id, patch, { now = nowIso() } = {}) {
+    const arc = (state?.arcs || []).find(item => item.id === id);
+    if (!arc) return { ok: false, error: 'Chapter not found.' };
+    if (!arc.deleted) return { ok: false, error: 'Chapter is not deleted.' };
+    const text = safeStr(patch?.text);
+    if (!text) return { ok: false, error: 'The chapter recap was empty.' };
+    const title = safeStr(patch?.title) || arc.deletedTitle || `Chapter ${safeInt(arc.from, 0) + 1}`;
+    Object.assign(arc, {
+        deleted: false,
+        deletedTitle: '',
+        deletedWords: 0,
+        title,
+        text,
+        characters: Array.isArray(patch?.characters) && patch.characters.length
+            ? uniqueStrings(patch.characters)
+            : uniqueStrings(patch?.characters === undefined ? arc.characters : []),
+        cardIds: Array.isArray(patch?.cardIds) ? patch.cardIds.map(item => safeStr(item)).filter(Boolean) : [],
+        tokens: safeInt(patch?.tokens, estimateTokens(text)),
+        review: 'auto',
         updatedAt: now,
     });
     return { ok: true, arc };

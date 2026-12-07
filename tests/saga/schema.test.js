@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     DEFAULT_SETTINGS, deleteArc, isExpired, isKindEnabled, isLive, isVisible, normalizeArc, normalizeCard,
-    normalizeDisabledKinds, normalizeSettings, normalizeState, reconcileSupersession, visibleCards,
+    normalizeDisabledKinds, normalizeSettings, normalizeState, reconcileSupersession, regenerateArc, visibleCards,
 } from '../../public/scripts/extensions/saga/src/schema.js';
 import { addArc, addCards, setArcArchived } from '../../public/scripts/extensions/saga/src/store.js';
 import { buildInjection } from '../../public/scripts/extensions/saga/src/context.js';
@@ -128,6 +128,43 @@ test('addArc replaces a live chapter that already covers the same range', () => 
     const state = normalizeState({ arcs: [{ id: 'old', title: 'Old', text: 'Old.', from: 0, to: 11 }] });
     const result = addArc(state, { id: 'new', title: 'New', text: 'New.', from: 0, to: 11 });
     assert.deepEqual(result.state.arcs.map(arc => arc.id), ['new']);
+});
+
+test('regenerateArc rebuilds a tombstone in place, keeping id and range', () => {
+    const state = normalizeState({ lastArcIndex: 11, cards: [card()], arcs: [{ id: 'a1', title: 'Arrival', text: 'They arrived.', from: 0, to: 11 }] });
+    deleteArc(state, 'a1');
+    const tombstone = state.arcs[0];
+    const result = regenerateArc(state, 'a1', {
+        title: 'Arrival, again', text: 'They arrived at a sealed gate.', cardIds: ['c9'], characters: ['Iris'], tokens: 9,
+    });
+    assert.equal(result.ok, true);
+    const arc = state.arcs[0];
+    assert.equal(arc.id, 'a1');
+    assert.equal(arc.deleted, false);
+    assert.equal(arc.deletedTitle, '');
+    assert.equal(arc.from, tombstone.from);
+    assert.equal(arc.to, tombstone.to);
+    assert.equal(arc.title, 'Arrival, again');
+    assert.equal(arc.text, 'They arrived at a sealed gate.');
+    assert.equal(arc.tokens, 9);
+    assert.deepEqual(arc.cardIds, ['c9']);
+    assert.deepEqual(arc.characters, ['Iris']);
+    assert.equal(arc.review, 'auto');
+    assert.equal(state.arcs.length, 1);
+    assert.equal(state.lastArcIndex, 11);
+});
+
+test('regenerateArc refuses live, missing, and empty chapters', () => {
+    const state = normalizeState({ arcs: [{ id: 'a1', title: 'Arrival', text: 'Text.', from: 0, to: 5 }] });
+    assert.equal(regenerateArc(state, 'a1', { text: 'New.' }).ok, false);
+    assert.equal(regenerateArc(state, 'missing', { text: 'New.' }).ok, false);
+    deleteArc(state, 'a1');
+    assert.equal(regenerateArc(state, 'a1', { text: '   ' }).ok, false);
+    assert.equal(state.arcs[0].deleted, true, 'a failed regeneration must leave the tombstone alone');
+    const fallback = regenerateArc(state, 'a1', { text: 'Back.', tokens: undefined });
+    assert.equal(fallback.ok, true);
+    assert.equal(state.arcs[0].title, 'Arrival', 'the original title is reused when none is given');
+    assert.ok(state.arcs[0].tokens > 0);
 });
 
 test('a rescanned range replaces its tombstone', () => {
