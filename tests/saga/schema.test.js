@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    DEFAULT_SETTINGS, isExpired, isLive, isVisible, normalizeArc, normalizeCard, normalizeSettings,
-    normalizeState, reconcileSupersession, visibleCards,
+    DEFAULT_SETTINGS, deleteArc, isExpired, isKindEnabled, isLive, isVisible, normalizeArc, normalizeCard,
+    normalizeDisabledKinds, normalizeSettings, normalizeState, reconcileSupersession, visibleCards,
 } from '../../public/scripts/extensions/saga/src/schema.js';
+import { addArc, addCards, setArcArchived } from '../../public/scripts/extensions/saga/src/store.js';
+import { buildInjection } from '../../public/scripts/extensions/saga/src/context.js';
+import { scoreCards, selectArcs } from '../../public/scripts/extensions/saga/src/retrieval.js';
 
 const evidence = [{ message: 2, quote: 'The gate is sealed.', exact: true }];
+
+function card(overrides = {}) {
+    return normalizeCard({ kind: 'event', title: 'The gate opens', text: 'The gate opened.', evidence, ...overrides });
+}
 
 test('settings are clamped and defaulted', () => {
     const settings = normalizeSettings({ autoEvery: 1, maxInjectTokens: 99999, pov: 'Alice' });
     assert.equal(settings.autoEvery, 2);
-    assert.equal(settings.maxInjectTokens, 4000);
+    assert.equal(settings.maxInjectTokens, 16384);
+    assert.equal(normalizeSettings({ maxInjectTokens: 8192 }).maxInjectTokens, 8192);
     assert.equal(settings.pov, 'Alice');
     assert.equal(settings.enabled, true);
     assert.equal(normalizeSettings(null).auto, DEFAULT_SETTINGS.auto);
@@ -90,3 +98,88 @@ test('scene memories age out unless pinned', () => {
     assert.equal(isExpired({ ...scene, pinned: true }, 60), false);
     assert.equal(isExpired(normalizeCard({ kind: 'fact', title: 'Gate', text: 'The gate is sealed.', evidence, to: 10 }), 60), false);
 });
+
+test('deleteArc leaves a tombstone that keeps the range', () => {
+    const state = normalizeState({ lastArcIndex: 11, arcs: [{ id: 'a1', title: 'Arrival', text: 'They arrived at the gate.', from: 0, to: 11, cardIds: ['c1'] }] });
+    const result = deleteArc(state, 'a1');
+    assert.equal(result.ok, true);
+    const arc = state.arcs[0];
+    assert.equal(arc.deleted, true);
+    assert.equal(arc.text, '');
+    assert.equal(arc.deletedTitle, 'Arrival');
+    assert.equal(arc.deletedWords, 5);
+    assert.deepEqual(arc.cardIds, []);
+    assert.equal(state.lastArcIndex, 11);
+    assert.equal(deleteArc(state, 'a1').ok, false);
+    assert.equal(deleteArc(state, 'missing').ok, false);
+});
+
+test('archiving a chapter is reversible and refuses deleted chapters', () => {
+    const state = normalizeState({ arcs: [{ id: 'a1', title: 'A', text: 'A.', from: 0, to: 2 }] });
+    assert.equal(setArcArchived(state, 'a1', true).ok, true);
+    assert.equal(state.arcs[0].archived, true);
+    assert.equal(setArcArchived(state, 'a1', false).ok, true);
+    assert.equal(state.arcs[0].archived, false);
+    deleteArc(state, 'a1');
+    assert.equal(setArcArchived(state, 'a1', false).ok, false);
+});
+
+test('addArc replaces a live chapter that already covers the same range', () => {
+    const state = normalizeState({ arcs: [{ id: 'old', title: 'Old', text: 'Old.', from: 0, to: 11 }] });
+    const result = addArc(state, { id: 'new', title: 'New', text: 'New.', from: 0, to: 11 });
+    assert.deepEqual(result.state.arcs.map(arc => arc.id), ['new']);
+});
+
+test('a rescanned range replaces its tombstone', () => {
+    const state = normalizeState({ arcs: [{ id: 'a1', title: 'Arrival', text: 'Text.', from: 0, to: 11 }] });
+    deleteArc(state, 'a1');
+    const result = addArc(state, { id: 'a2', title: 'Arrival again', text: 'Rescanned.', from: 0, to: 11 });
+    assert.deepEqual(result.state.arcs.map(arc => arc.id), ['a2']);
+    assert.equal(result.state.arcs[0].deleted, false);
+});
+
+test('deleted chapters are not selected for injection', () => {
+    const arcs = normalizeState({
+        arcs: [
+            { id: 'a1', title: 'Opening', text: 'The gate opened.', from: 0, to: 10 },
+            { id: 'a2', title: 'Middle', text: 'The gate closed.', from: 11, to: 20, deleted: true },
+            { id: 'a3', title: 'Latest', text: 'The gate rusted.', from: 21, to: 30 },
+        ],
+    }).arcs;
+    const chosen = selectArcs(arcs, 'gate', { max: 4, lastIndex: 30 });
+    assert.deepEqual(chosen.map(item => item.arc.id), ['a1', 'a3']);
+});
+
+test('addCards drops cards of disabled kinds and reports them', () => {
+    const state = normalizeState({});
+    const candidates = [card({ id: 'keep', kind: 'event' }), card({ id: 'drop', kind: 'emotion', title: 'Grief', text: 'Quiet grief.' })];
+    const result = addCards(state, candidates, { disabledKinds: ['emotion'] });
+    assert.deepEqual(result.added.map(item => item.id), ['keep']);
+    assert.deepEqual(result.droppedKinds, ['emotion']);
+});
+
+test('disabled kinds are excluded from scoring and injection', () => {
+    const cards = normalizeState({
+        cards: [
+            { id: 'e', kind: 'event', title: 'Gate', text: 'The gate opened.' },
+            { id: 'f', kind: 'fact', title: 'Gate rule', text: 'The gate never opens at night.' },
+        ],
+    }).cards;
+    assert.equal(scoreCards(cards, 'gate', {}).length, 2);
+    assert.deepEqual(scoreCards(cards, 'gate', { disabledKinds: ['fact'] }).map(item => item.card.id), ['e']);
+    const injection = buildInjection({
+        context: { chat: [{ mes: 'The gate again.' }] },
+        state: normalizeState({ cards }),
+        settings: { disabledKinds: ['fact'], maxInjectTokens: 900, maxCards: 8 },
+    });
+    assert.doesNotMatch(injection.text, /never opens at night/);
+});
+
+test('disabled kinds normalize to known kinds only', () => {
+    assert.deepEqual(normalizeDisabledKinds(['fact', 'fact', 'bogus', 'SECRET']), ['fact', 'secret']);
+    assert.deepEqual(normalizeSettings({ disabledKinds: ['fact'] }).disabledKinds, ['fact']);
+    assert.deepEqual(normalizeSettings({ disabledKinds: 'fact' }).disabledKinds, []);
+    assert.equal(isKindEnabled('fact', []), true);
+    assert.equal(isKindEnabled('fact', ['fact']), false);
+});
+

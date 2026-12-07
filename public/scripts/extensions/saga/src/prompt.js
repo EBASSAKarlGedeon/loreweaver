@@ -92,13 +92,20 @@ export function knownCardLines(cards, { limit = 32, width = 180 } = {}) {
         .join('\n');
 }
 
-export function buildExtractionMessages({ chat, from, to, knownCards = [], characters = [], userName = 'User', characterName = 'Character' }) {
+function disabledKindRule(disabledKinds) {
+    const list = Array.isArray(disabledKinds) ? disabledKinds.filter(Boolean) : [];
+    if (!list.length) return '';
+    return `The player has turned off these memory kinds; never return them, even when the beat fits: ${list.join(', ')}. Use the closest kind that is still enabled, or return no card.`;
+}
+
+export function buildExtractionMessages({ chat, from, to, knownCards = [], characters = [], userName = 'User', characterName = 'Character', disabledKinds = [] }) {
     const transcript = transcriptLines(chat, from, to);
     const known = knownCardLines(knownCards);
     const cast = Array.from(new Set([userName, characterName, ...characters].map(safeStr).filter(Boolean))).join(', ');
     const user = [
         `CAST: ${cast || 'unknown'}`,
         `WINDOW: messages ${from + 1} to ${to + 1} (use these absolute numbers in evidence.message)`,
+        disabledKindRule(disabledKinds),
         known ? `ALREADY KNOWN (use an id in supersedes only when the new card replaces it):\n${known}` : '',
         'TRANSCRIPT:',
         transcript,

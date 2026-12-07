@@ -2,7 +2,7 @@
 // explicitly promoted cross-chat cards; it is never written implicitly.
 
 import {
-    applySupersession, cardTerms, isLive, normalizeCard, normalizeState, uniqueStrings,
+    applySupersession, cardTerms, isKindEnabled, isLive, normalizeCard, normalizeState, uniqueStrings,
 } from './schema.js';
 import { jaccard, normalizeText, nowIso, safeInt, safeStr, uid } from './util.js';
 
@@ -142,13 +142,18 @@ export function findDuplicate(cards, candidate) {
     return bestScore >= 0.7 ? best : null;
 }
 
-export function addCards(state, incoming, { autoApprove = true, now = nowIso() } = {}) {
+export function addCards(state, incoming, { autoApprove = true, disabledKinds = [], now = nowIso() } = {}) {
     let cards = [...state.cards];
     const added = [];
     const merged = [];
     const skipped = [];
+    const droppedKinds = [];
     for (const raw of incoming || []) {
         const candidate = normalizeCard(raw, { now });
+        if (!isKindEnabled(candidate.kind, disabledKinds)) {
+            droppedKinds.push(candidate.kind);
+            continue;
+        }
         if (!candidate.text || !candidate.evidence.length) {
             skipped.push(candidate);
             continue;
@@ -193,7 +198,59 @@ export function addCards(state, incoming, { autoApprove = true, now = nowIso() }
         cards = applySupersession(cards, next, now);
         added.push(next);
     }
-    return { state: { ...state, cards }, added, merged, skipped };
+    return { state: { ...state, cards }, added, merged, skipped, droppedKinds };
+}
+
+// A chapter rollup covers the same range twice when the range was resolved
+// after the cursor had already advanced (or was deleted): keep one live chapter.
+export function addArc(state, arc) {
+    const next = arc.deleted ? arc : { ...arc, deleted: false };
+    const arcs = (state.arcs || []).filter(item => {
+        if (item.id === next.id) return false;
+        if (item.archived) return true;
+        return !(item.from === next.from && item.to === next.to);
+    });
+    arcs.push(next);
+    arcs.sort((left, right) => left.from - right.from);
+    return { state: { ...state, arcs }, arc: next };
+}
+
+export function setArcArchived(state, id, archived, { now = nowIso() } = {}) {
+    const arc = (state.arcs || []).find(item => item.id === id);
+    if (!arc) return { ok: false, error: 'Chapter not found.' };
+    if (arc.deleted) return { ok: false, error: 'Deleted chapters cannot be restored.' };
+    arc.archived = archived === true;
+    arc.updatedAt = now;
+    return { ok: true, arc };
+}
+
+export function findCardOwner(state, vaultCards, id) {
+    if ((state?.cards || []).some(card => card.id === id)) return { where: 'chat' };
+    if ((vaultCards || []).some(card => card.id === id)) return { where: 'vault' };
+    return { where: '' };
+}
+
+// A card promoted from another chat is written to the cross-chat vault; the
+// edit must follow it there or the next refresh would undo it.
+export function updateVaultCard(context, scope, id, patch, { now = nowIso() } = {}) {
+    const vault = loadVault(context, scope);
+    const index = vault.cards.findIndex(card => card.id === id);
+    if (index < 0) return { ok: false, error: 'Memory not found in the cross-chat vault.' };
+    const next = normalizeCard({ ...vault.cards[index], ...patch, updatedAt: now }, { now });
+    const cards = vault.cards.map((card, position) => (position === index ? next : card));
+    saveVault(context, { ...vault, cards }, scope);
+    return { ok: true, card: next };
+}
+
+export function archiveVaultCard(context, scope, id, { now = nowIso() } = {}) {
+    const vault = loadVault(context, scope);
+    const index = vault.cards.findIndex(card => card.id === id);
+    if (index < 0) return { ok: false, error: 'Memory not found in the cross-chat vault.' };
+    const cards = vault.cards.map((card, position) => (position === index
+        ? normalizeCard({ ...card, archived: true, updatedAt: now }, { now })
+        : card));
+    saveVault(context, { ...vault, cards }, scope);
+    return { ok: true };
 }
 
 export function mergeEvidence(left, right) {

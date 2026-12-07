@@ -3,10 +3,12 @@
 // explicitly promoted cross-chat records. No server endpoint is required.
 
 import { ConnectionManagerRequestService } from '../shared.js';
-import { normalizeCard, normalizeSettings, normalizeState } from './src/schema.js';
 import {
-    currentOwner, handleMessageDeleted, loadChatState, loadVault, markMessageChanged,
-    mergeVaultCards, promoteCard, saveChatState,
+    CARD_KINDS, deleteArc, kindExists, kindLabel, normalizeCard, normalizeSettings, normalizeState,
+} from './src/schema.js';
+import {
+    currentOwner, findCardOwner, handleMessageDeleted, loadChatState, loadVault, markMessageChanged,
+    mergeVaultCards, promoteCard, saveChatState, saveVault, setArcArchived, updateVaultCard,
 } from './src/store.js';
 import { arcWindow, nextWindow, runArc, runExtraction } from './src/extract.js';
 import { buildInjection, emptyInjection, povOptions } from './src/context.js';
@@ -35,6 +37,10 @@ const view = {
     kind: 'all',
     filter: 'all',
     editing: null,
+    arcEditing: null,
+    editingKind: null,
+    archivedOpen: false,
+    deletedOpen: false,
     busy: false,
     scanning: false,
     status: '',
@@ -104,6 +110,10 @@ function loadChat() {
     view.pov = settings.pov;
     view.povNames = povOptions(c);
     view.editing = null;
+    view.arcEditing = null;
+    view.editingKind = null;
+    view.archivedOpen = false;
+    view.deletedOpen = false;
     view.query = '';
     view.kind = 'all';
     view.filter = 'all';
@@ -192,6 +202,7 @@ async function processWindow(win) {
                 from: arcWin.from,
                 to: arcWin.to,
                 signal: abortController?.signal,
+                disabledKinds: settings.disabledKinds,
             });
             if (ctx().chat === chatRef) {
                 state = arcResult.state;
@@ -209,6 +220,7 @@ async function processWindow(win) {
         switched: false,
         added: result.added?.length || 0,
         merged: result.merged?.length || 0,
+        droppedKinds: result.droppedKinds || [],
         warnings: result.warnings || [],
         arcError,
     };
@@ -219,6 +231,7 @@ function notify(message, kind = 'info') {
     const toast = globalThis.toastr?.[kind];
     if (typeof toast === 'function') toast(message, 'Saga');
     renderOverlay();
+    renderSettings();
 }
 
 async function processNext({ manual = false } = {}) {
@@ -241,6 +254,7 @@ async function processNext({ manual = false } = {}) {
         const bits = [];
         if (result.added) bits.push(`${result.added} new`);
         if (result.merged) bits.push(`${result.merged} merged`);
+        if (result.droppedKinds?.length) bits.push(`${result.droppedKinds.join(', ')} ignored (kind off)`);
         if (!bits.length) bits.push('nothing durable');
         view.status = `Read ${win.to - win.from + 1} messages: ${bits.join(', ')}.`;
         if (result.arcError) view.status += ` Chapter rollup failed: ${truncate(result.arcError, 160)}`;
@@ -430,6 +444,10 @@ function renderOverlay() {
         }
     } else if (view.editing) {
         el.querySelector('.saga-editor input[name=title]')?.focus({ preventScroll: true });
+    } else if (view.arcEditing) {
+        el.querySelector("form[data-saga-form='arc'] input[name=title]")?.focus({ preventScroll: true });
+    } else if (view.editingKind) {
+        el.querySelector('.saga-kind-manager input[name=enabled]')?.focus({ preventScroll: true });
     }
 }
 
@@ -447,6 +465,7 @@ function renderSettings() {
         profileSelect.innerHTML = options.join('');
         profileSelect.value = settings.profileId;
     }
+    renderKindSettings(panel);
     const values = {
         'saga-set-auto-every': settings.autoEvery,
         'saga-set-arc-every': settings.arcEvery,
@@ -487,7 +506,7 @@ function renderSettings() {
     if (status) {
         if (state.lastError) status.textContent = `Last error: ${truncate(state.lastError, 220)}`;
         else if (view.status) status.textContent = view.status;
-        else status.textContent = `${state.cards.filter(card => !card.archived).length} memories · ${state.arcs.filter(arc => !arc.archived).length} chapters · ${pendingCount()} messages pending`;
+        else status.textContent = `${state.cards.filter(card => !card.archived).length} memories · ${state.arcs.filter(arc => !arc.archived && !arc.deleted).length} chapters · ${pendingCount()} messages pending`;
     }
     const scanButton = panel.querySelector('#saga-set-scan');
     if (scanButton) {
@@ -496,6 +515,15 @@ function renderSettings() {
     }
     const scanAllButton = panel.querySelector('#saga-set-scan-all');
     if (scanAllButton) scanAllButton.disabled = view.busy;
+}
+
+function renderKindSettings(panel) {
+    const list = panel.querySelector('#saga-set-kinds');
+    if (!list) return;
+    const off = new Set(settings.disabledKinds || []);
+    list.innerHTML = CARD_KINDS.map(kind => `<label class='saga-setkind${off.has(kind) ? ' is-off' : ''}'>`
+        + `<input type='checkbox' data-kind='${kind}'${off.has(kind) ? '' : ' checked'} aria-label='${escapeHtml(kind)} memories'> `
+        + `<span>${escapeHtml(kindLabel(kind))}</span></label>`).join('');
 }
 
 const SETTING_IDS = {
@@ -538,6 +566,13 @@ function bindSettings() {
                 : event.target.value;
         setSetting(key, value);
     });
+    panel.addEventListener('input', event => {
+        const field = event.target.closest('.saga-setkind input[data-kind]');
+        if (!field) return;
+        setKindEnabled(field.dataset.kind, field.checked);
+        field.checked = isKindActive(field.dataset.kind);
+        field.parentElement?.classList.toggle('is-off', !field.checked);
+    });
     panel.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (!button) return;
@@ -553,6 +588,13 @@ function bindSettings() {
             panel.querySelector('#saga-set-file')?.click();
         } else if (button.id === 'saga-set-clear') {
             clearState();
+        } else if (button.id === 'saga-set-kinds-open') {
+            view.open = true;
+            view.tab = 'memories';
+            view.editing = null;
+            view.arcEditing = null;
+            view.editingKind = 'all';
+            renderOverlay();
         }
     });
     panel.querySelector('#saga-set-file')?.addEventListener('change', event => {
@@ -647,6 +689,11 @@ function saveEditor(form) {
     const text = safeStr(data.get('text'));
     if (!title || !text) return;
     const kind = safeStr(data.get('kind')) || 'event';
+    if (!kindExists(kind)) return;
+    if (!isKindActive(kind)) {
+        notify(`${kind} memories are turned off. Turn the kind back on in Memory kinds first.`, 'warning');
+        return;
+    }
     const audience = kind === 'secret' || kind === 'knowledge' ? 'private' : (safeStr(data.get('audience')) === 'private' ? 'private' : 'public');
     const shared = {
         title,
@@ -686,6 +733,11 @@ function saveEditor(form) {
             review: 'edited',
             status,
         });
+        const owner = currentOwner(ctx());
+        if (owner && findCardOwner(state, vaultCards, id).where === 'vault') {
+            const mirrored = updateVaultCard(ctx(), owner.scope, id, shared);
+            if (!mirrored.ok) notify(mirrored.error, 'warning');
+        }
     }
     view.editing = null;
     saveState();
@@ -695,22 +747,169 @@ function saveEditor(form) {
     notify('Memory saved.', 'success');
 }
 
+function isKindActive(kind) {
+    return !(settings.disabledKinds || []).includes(kind);
+}
+
 function splitNames(value) {
     return safeStr(value).split(',').map(item => item.trim()).filter(Boolean);
 }
 
 function editArc(id) {
     const arc = state.arcs.find(item => item.id === id);
+    if (!arc || arc.deleted) return;
+    view.editing = null;
+    view.arcEditing = id;
+    renderOverlay();
+}
+
+function saveArc(form) {
+    const arc = state.arcs.find(item => item.id === form.dataset.id);
     if (!arc) return;
-    const text = globalThis.prompt?.('Edit the chapter recap:', arc.text);
-    if (text === null || text === undefined) return;
-    const next = safeStr(text);
-    if (!next) return;
-    arc.text = next;
-    arc.tokens = estimateTokens(next);
+    const data = new FormData(form);
+    const title = safeStr(data.get('title'));
+    const text = safeStr(data.get('text'));
+    if (!title || !text) return;
+    arc.title = title;
+    arc.text = text;
+    arc.tokens = estimateTokens(text);
     arc.review = 'edited';
     arc.stale = false;
     arc.updatedAt = nowIso();
+    view.arcEditing = null;
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify('Chapter saved.', 'success');
+}
+
+function removeArc(id, { confirmText } = {}) {
+    const arc = state.arcs.find(item => item.id === id);
+    if (!arc || arc.deleted) return;
+    const label = arc.title || 'this chapter';
+    if (!globalThis.confirm?.(confirmText || `Delete "${label}"? Its recap stops being recalled. You can undo from Deleted chapters.`)) return;
+    const result = deleteArc(state, id);
+    if (!result.ok) {
+        notify(result.error, 'warning');
+        return;
+    }
+    view.arcEditing = null;
+    view.deletedOpen = true;
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify(`Chapter deleted. Undo it from Deleted chapters.`, 'success');
+}
+
+function undoArcDelete(id) {
+    const arc = state.arcs.find(item => item.id === id);
+    if (!arc || !arc.deleted) return;
+    arc.deleted = false;
+    arc.title = safeStr(arc.deletedTitle) || 'Untitled chapter';
+    arc.deletedTitle = '';
+    arc.deletedWords = 0;
+    arc.updatedAt = nowIso();
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    notify('Chapter restored.', 'success');
+}
+
+function setArcArchive(id, archived) {
+    const result = setArcArchived(state, id, archived);
+    if (!result.ok) {
+        notify(result.error, 'warning');
+        return;
+    }
+    if (archived) view.archivedOpen = true;
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+}
+
+function setKindEnabled(kind, enabled) {
+    if (!kindExists(kind)) return;
+    const disabled = new Set(settings.disabledKinds || []);
+    if (enabled) disabled.delete(kind); else disabled.add(kind);
+    if (disabled.size === new Set(CARD_KINDS).size) {
+        // Disabling every kind would silently stop Saga from working at all.
+        notify('At least one memory kind has to stay on.', 'warning');
+        renderOverlay();
+        return;
+    }
+    settings = normalizeSettings({ ...settings, disabledKinds: [...disabled] });
+    if (!enabled && view.kind === kind) view.kind = 'all';
+    persistSettings();
+    updatePrompt();
+    renderOverlay();
+}
+
+function countKindCards(kind) {
+    const chat = state.cards.filter(card => card.kind === kind).length;
+    const owner = currentOwner(ctx());
+    const vault = settings.crossChat && owner ? loadVault(ctx(), owner.scope).cards.filter(card => card.kind === kind).length : 0;
+    return { chat, vault, total: chat + vault };
+}
+
+function deleteKind(kind) {
+    if (!kindExists(kind)) return;
+    const counts = countKindCards(kind);
+    if (!counts.total) {
+        notify(`No ${kind} memories to delete. Turn the kind off instead.`, 'warning');
+        return;
+    }
+    const scope = counts.vault ? ' in this chat and the cross-chat vault' : ' in this chat';
+    if (!globalThis.confirm?.(`Delete all ${counts.total} ${kind} memor${counts.total === 1 ? 'y' : 'ies'}${scope}? The kind is turned off so it is not recreated.`)) return;
+    state.cards = state.cards.filter(card => card.kind !== kind);
+    const owner = currentOwner(ctx());
+    if (counts.vault && owner) {
+        const vault = loadVault(ctx(), owner.scope);
+        saveVault(ctx(), { ...vault, cards: vault.cards.filter(card => card.kind !== kind) }, owner.scope);
+        refreshVault();
+    }
+    if (view.kind === kind) view.kind = 'all';
+    const disabled = new Set(settings.disabledKinds || []);
+    disabled.add(kind);
+    if (disabled.size === new Set(CARD_KINDS).size) disabled.delete(kind);
+    settings = normalizeSettings({ ...settings, disabledKinds: [...disabled] });
+    persistSettings();
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify(`Deleted ${counts.total} ${kind} memor${counts.total === 1 ? 'y' : 'ies'} and turned the kind off.`, 'success');
+}
+
+function deleteCard(id) {
+    const card = cardById(id);
+    if (!card) return;
+    if (!globalThis.confirm?.(`Delete "${card.title}"? This cannot be undone.`)) return;
+    const owner = currentOwner(ctx());
+    state.cards = state.cards.filter(item => item.id !== id);
+    if (owner) {
+        const vault = loadVault(ctx(), owner.scope);
+        if (vault.cards.some(item => item.id === id)) {
+            saveVault(ctx(), { ...vault, cards: vault.cards.filter(item => item.id !== id) }, owner.scope);
+            refreshVault();
+        }
+    }
+    view.editing = null;
+    saveState();
+    updatePrompt();
+    renderOverlay();
+    renderSettings();
+    notify('Memory deleted.', 'success');
+}
+
+function setCardArchive(id, archived) {
+    const card = cardById(id);
+    if (!card) return;
+    card.archived = archived === true;
+    card.updatedAt = nowIso();
+    if (archived) view.editing = null;
     saveState();
     updatePrompt();
     renderOverlay();
@@ -744,11 +943,18 @@ function onRootClick(event) {
     if (tab) {
         view.tab = tab.dataset.tab;
         view.editing = null;
+        view.arcEditing = null;
+        view.editingKind = null;
         renderOverlay();
         return;
     }
     const kindChip = target.closest('.saga-kind-chip[data-kind]');
     if (kindChip) {
+        if (kindChip.getAttribute('aria-disabled') === 'true') {
+            view.editingKind = 'all';
+            notify('That kind is turned off. Turn it back on to see its memories.', 'warning');
+            return;
+        }
         view.kind = kindChip.dataset.kind;
         renderOverlay();
         return;
@@ -760,6 +966,8 @@ function onRootClick(event) {
     if (action === 'close') {
         view.open = false;
         view.editing = null;
+        view.arcEditing = null;
+        view.editingKind = null;
         renderOverlay();
     } else if (action === 'scan') {
         if (runBusy) stopRun(); else processNext({ manual: true });
@@ -831,13 +1039,32 @@ function onRootClick(event) {
     } else if (action === 'arc-edit') {
         editArc(id);
     } else if (action === 'arc-archive') {
-        const arc = state.arcs.find(item => item.id === id);
-        if (!arc) return;
-        arc.archived = true;
-        arc.updatedAt = nowIso();
-        saveState();
-        updatePrompt();
+        setArcArchive(id, true);
+    } else if (action === 'arc-unarchive') {
+        setArcArchive(id, false);
+    } else if (action === 'arc-delete') {
+        removeArc(id);
+    } else if (action === 'arc-delete-undo') {
+        undoArcDelete(id);
+    } else if (action === 'arc-editor-cancel') {
+        view.arcEditing = null;
         renderOverlay();
+    } else if (action === 'chapters-archived') {
+        view.archivedOpen = !view.archivedOpen;
+        renderOverlay();
+    } else if (action === 'chapters-deleted') {
+        view.deletedOpen = !view.deletedOpen;
+        renderOverlay();
+    } else if (action === 'manage-kinds' || action === 'kinds-done' || action === 'kinds-cancel') {
+        view.editingKind = action === 'manage-kinds' ? 'all' : null;
+        renderOverlay();
+    } else if (action === 'kind-delete') {
+        deleteKind(actionEl.dataset.kind);
+    } else if (action === 'card-delete') {
+        deleteCard(id);
+    } else if (action === 'card-archive') {
+        const card = cardById(id);
+        setCardArchive(id, !card?.archived);
     } else if (action === 'refresh-recall') {
         updatePrompt();
         renderOverlay();
@@ -874,6 +1101,13 @@ function onRootChange(event) {
 }
 
 function onRootInput(event) {
+    if (event.target.matches('.saga-kind-manager input[name=enabled]')) {
+        const field = event.target;
+        setKindEnabled(field.dataset.kind, field.checked);
+        // Re-render can be a no-op (last kind on): keep the visible state honest.
+        field.checked = isKindActive(field.dataset.kind);
+        return;
+    }
     if (event.target.id === 'saga-search') {
         view.query = event.target.value;
         renderOverlay();
@@ -884,6 +1118,9 @@ function onRootSubmit(event) {
     if (event.target.matches('[data-saga-form=editor]')) {
         event.preventDefault();
         saveEditor(event.target);
+    } else if (event.target.matches('[data-saga-form=arc]')) {
+        event.preventDefault();
+        saveArc(event.target);
     }
 }
 
@@ -951,6 +1188,16 @@ function bindEvents() {
         if (event.key !== 'Escape' || !view.open) return;
         if (view.editing) {
             view.editing = null;
+            renderOverlay();
+            return;
+        }
+        if (view.arcEditing) {
+            view.arcEditing = null;
+            renderOverlay();
+            return;
+        }
+        if (view.editingKind) {
+            view.editingKind = null;
             renderOverlay();
             return;
         }

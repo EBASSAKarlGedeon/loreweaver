@@ -1,7 +1,9 @@
 // Pure HTML builders for the overlay. The index wires events; keeping the
 // markup here makes the layout testable without a live SillyTavern tab.
 
-import { CARD_KINDS, CARD_STATUS, EXPIRATIONS, KIND_EXPIRATION } from '../schema.js';
+import {
+    CARD_KINDS, CARD_STATUS, EXPIRATIONS, KIND_EXPIRATION, isKindEnabled, kindDescription, kindLabel,
+} from '../schema.js';
 import { escapeHtml, formatRange, truncate } from '../util.js';
 
 const TABS = [
@@ -12,12 +14,8 @@ const TABS = [
     { id: 'about', label: 'About' },
 ];
 
-const KIND_LABEL = {
-    event: 'Event', decision: 'Decision', promise: 'Promise', relationship: 'Relationship',
-    fact: 'Fact', preference: 'Preference', item: 'Item', thread: 'Thread', world: 'World',
-    secret: 'Secret', knowledge: 'Knowledge', emotion: 'Emotion',
-    scene: 'Scene', revelation: 'Revelation', development: 'Development', detail: 'Detail',
-};
+// Kind labels live in schema.js so settings, prompts, and the overlay agree.
+const KIND_LABEL = Object.fromEntries(CARD_KINDS.map(kind => [kind, kindLabel(kind)]));
 
 function badge(text, tone = '') {
     return `<span class='saga-badge${tone ? ` saga-badge--${tone}` : ''}'>${escapeHtml(text)}</span>`;
@@ -78,17 +76,46 @@ export function cardHtml(card, { compact = false } = {}) {
         </article>`;
 }
 
-export function arcHtml(arc) {
-    return `
-        <article class='saga-arc${arc.stale ? ' is-stale' : ''}' data-arc-id='${escapeHtml(arc.id)}'>
+export function arcHtml(arc, { compact = false } = {}) {
+    const id = escapeHtml(arc.id);
+    const range = escapeHtml(formatRange(arc.from, arc.to));
+    if (arc.deleted) {
+        const words = Number(arc.deletedWords) || 0;
+        return `
+        <article class='saga-arc saga-arc--deleted' data-arc-id='${id}'>
+            <div class='saga-arc-head'>
+                <div><span class='saga-badge saga-badge--arc saga-badge--deleted'>Chapter</span> <strong>${escapeHtml(arc.deletedTitle || 'Deleted chapter')}</strong></div>
+                <span class='saga-muted'>${range}</span>
+            </div>
+            <p class='saga-muted'>Deleted ${words ? `(${words} words)` : ''}. This range is not recalled, and a new scan covers it again.</p>
+            <div class='saga-card-actions'>
+                <button type='button' data-action='arc-delete-undo' data-id='${id}'>Undo delete</button>
+            </div>
+        </article>`;
+    }
+    if (compact) {
+        return `
+        <article class='saga-arc is-archived' data-arc-id='${id}'>
             <div class='saga-arc-head'>
                 <div><span class='saga-badge saga-badge--arc'>Chapter</span> <strong>${escapeHtml(arc.title)}</strong></div>
-                <span class='saga-muted'>${escapeHtml(formatRange(arc.from, arc.to))} · ${arc.tokens || 0} tok</span>
+                <span class='saga-muted'>${range} · archived</span>
+            </div>
+            <div class='saga-card-actions'>
+                <button type='button' data-action='arc-unarchive' data-id='${id}'>Unarchive</button>
+            </div>
+        </article>`;
+    }
+    return `
+        <article class='saga-arc${arc.stale ? ' is-stale' : ''}' data-arc-id='${id}'>
+            <div class='saga-arc-head'>
+                <div><span class='saga-badge saga-badge--arc'>Chapter</span> <strong>${escapeHtml(arc.title)}</strong></div>
+                <span class='saga-muted'>${range} · ${arc.tokens || 0} tok</span>
             </div>
             <p>${escapeHtml(arc.text)}</p>
             <div class='saga-card-actions'>
-                <button type='button' data-action='arc-edit' data-id='${escapeHtml(arc.id)}'>Edit</button>
-                <button type='button' data-action='arc-archive' data-id='${escapeHtml(arc.id)}'>Archive</button>
+                <button type='button' data-action='arc-edit' data-id='${id}'>Edit</button>
+                <button type='button' data-action='arc-archive' data-id='${id}'>Archive</button>
+                <button type='button' class='saga-danger' data-action='arc-delete' data-id='${id}'>Delete</button>
                 ${arc.stale ? badge('Stale — rebuild', 'bad') : ''}
             </div>
         </article>`;
@@ -139,20 +166,45 @@ function sectionHead({ eyebrow, title, description, pill }) {
         </header>`;
 }
 
-function kindChips(baseCards, view) {
-    if (!baseCards.length) return '';
-    const counts = new Map(CARD_KINDS.map(kind => [kind, 0]));
-    for (const card of baseCards) counts.set(card.kind, (counts.get(card.kind) || 0) + 1);
-    const kinds = CARD_KINDS.filter(kind => counts.get(kind) || view.kind === kind);
-    const chip = (kind, label, count) => `<button type='button' id='saga-kind-${kind}' class='saga-kind-chip${view.kind === kind ? ' is-active' : ''}' data-kind='${kind}' aria-pressed='${view.kind === kind}' title='Filter by ${escapeHtml(label)}'>`
-        + `<span class='saga-kind-chip-dot' aria-hidden='true'></span><span>${escapeHtml(label)}</span><b>${count}</b></button>`;
-    return `<div class='saga-kind-chips' role='group' aria-label='Filter memories by kind'>
-        ${chip('all', 'All', baseCards.length)}${kinds.map(kind => chip(kind, KIND_LABEL[kind] || kind, counts.get(kind))).join('')}
-    </div>`;
+function chipParts(kind, label, count, { active = false, off = false } = {}) {
+    const name = escapeHtml(label);
+    const hint = off ? `${name} is turned off in Memory kinds` : `Filter by ${name}`;
+    return `<button type='button' id='saga-kind-${kind}' class='saga-kind-chip${active ? ' is-active' : ''}${off ? ' is-off' : ''}'`
+        + ` data-kind='${kind}' aria-pressed='${active}' aria-disabled='${off}' title='${hint}'>`
+        + `<span class='saga-kind-chip-dot' aria-hidden='true'></span><span>${name}</span><b>${count}</b></button>`;
 }
 
-function chaptersView(state) {
-    const arcs = [...state.arcs].filter(arc => !arc.archived).sort((a, b) => b.from - a.from);
+function kindChips(baseCards, view, disabledKinds = []) {
+    const counts = new Map(CARD_KINDS.map(kind => [kind, 0]));
+    for (const card of baseCards) counts.set(card.kind, (counts.get(card.kind) || 0) + 1);
+    const offList = Array.isArray(disabledKinds) ? disabledKinds : [];
+    const chipDisabled = kind => !isKindEnabled(kind, disabledKinds);
+    const kinds = CARD_KINDS.filter(kind => counts.get(kind) || view.kind === kind);
+    const chip = (kind, label, count) => {
+        const off = kind !== 'all' && chipDisabled(kind);
+        const active = view.kind === kind;
+        // Kept inline: the chip markup is one contiguous template literal.
+        const hint = off ? `${escapeHtml(label)} is turned off in Memory kinds` : `Filter by ${escapeHtml(label)}`;
+        return `<button type='button' id='saga-kind-${kind}' class='saga-kind-chip${active ? ' is-active' : ''}${off ? ' is-off' : ''}'`
+            + ` data-kind='${kind}' aria-pressed='${active}' aria-disabled='${off}' title='${hint}'>`
+            + `<span class='saga-kind-chip-dot' aria-hidden='true'></span><span>${escapeHtml(label)}</span><b>${count}</b></button>`;
+    };
+    const offCount = offList.length;
+    const manage = offCount
+        ? `<button type='button' class='saga-kind-manage is-warn' data-action='manage-kinds' title='${offCount} of ${CARD_KINDS.length} memory kinds are turned off'>${offCount} kind${offCount === 1 ? '' : 's'} off<span aria-hidden='true'>⚙</span></button>`
+        : `<button type='button' class='saga-kind-manage' data-action='manage-kinds' title='Turn memory kinds on or off'>Kinds<span aria-hidden='true'>⚙</span></button>`;
+    const chips = `<div class='saga-kind-chips' role='group' aria-label='Filter memories by kind'>`
+        + `${chip('all', 'All', baseCards.length)}${kinds.map(kind => chip(kind, KIND_LABEL[kind] || kind, counts.get(kind))).join('')}`
+        + `</div>`;
+    return `<div class='saga-kind-strip'>${chips}${manage}</div>`;
+}
+
+function chaptersView(state, view) {
+    const view0 = view || {};
+    const active = [...state.arcs].filter(arc => !arc.archived && !arc.deleted).sort((a, b) => b.from - a.from);
+    const archived = [...state.arcs].filter(arc => arc.archived && !arc.deleted).sort((a, b) => b.from - a.from);
+    const deleted = [...state.arcs].filter(arc => arc.deleted).sort((a, b) => b.from - a.from);
+    const arcs = active;
     const tokens = arcs.reduce((sum, arc) => sum + (Number(arc.tokens) || 0), 0);
     const head = sectionHead({
         eyebrow: 'Public chronology',
@@ -160,19 +212,45 @@ function chaptersView(state) {
         description: 'Rolling summaries of what the chat has already established. Chapters are public, chronological, and safe to recall in any scene.',
         pill: `${arcs.length} chapters · ${tokens} tok`,
     });
-    const empty = state.arcs.length
-        ? 'No active chapters. Archived chapters stay in the vault.'
-        : 'No chapters yet. Scan a few messages and Saga will close the first chapter.';
+    const empty = active.length
+        ? ''
+        : (state.arcs.length
+            ? `No active chapters.${archived.length ? ' Archived chapters can be unarchived below.' : ''}${deleted.length && !archived.length ? ' Deleted chapters are listed below and can be undone.' : ''}`
+            : 'No chapters yet. Scan a few messages and Saga will close the first chapter.');
+    const toolbar = (archived.length || deleted.length)
+        ? `<div class='saga-toolbar saga-chapter-toolbar'>
+            ${archived.length ? `<button type='button' data-action='chapters-archived' aria-pressed='${view0.archivedOpen ? 'true' : 'false'}'>Archived chapters (${archived.length})</button>` : ''}
+            ${deleted.length ? `<button type='button' data-action='chapters-deleted' aria-pressed='${view0.deletedOpen ? 'true' : 'false'}'>Deleted chapters (${deleted.length})</button>` : ''}
+        </div>`
+        : '';
+    const archivedPanel = view0.archivedOpen && archived.length
+        ? `<section class='saga-section saga-archived-section'>
+            <h4>Archived chapters</h4>
+            <p class='saga-help'>Archived chapters stay in the chat but are not recalled. Unarchive sends one back into the story memory.</p>
+            <div class='saga-arcs'>${archived.map(arc => arcHtml(arc, { compact: true })).join('')}</div>
+        </section>`
+        : '';
+    const deletedPanel = view0.deletedOpen && deleted.length
+        ? `<section class='saga-section saga-archived-section'>
+            <h4>Deleted chapters</h4>
+            <p class='saga-help'>A deleted chapter keeps its range so the scan does not repeat it. Undo restores the title and recap.</p>
+            <div class='saga-arcs'>${deleted.map(arc => arcHtml(arc, { compact: true })).join('')}</div>
+        </section>`
+        : '';
     return `
         ${summaryRow(state)}
         <section class='saga-section saga-chapter-section'>
             ${head}
-            ${arcs.length ? `<div class='saga-arcs'>${arcs.map(arcHtml).join('')}</div>` : `<p class='saga-empty'>${empty}</p>`}
+            ${toolbar}
+            ${arcs.length ? `<div class='saga-arcs'>${arcs.map(arc => arcHtml(arc)).join('')}</div>` : `<p class='saga-empty'>${empty}</p>`}
+            ${archivedPanel}
+            ${deletedPanel}
         </section>`;
 }
 
-function memoriesView(state, view) {
-    const cards = filteredCards(state, view);
+function memoriesView(state, view, disabledKinds = []) {
+    const cards = filteredCards(state, view).filter(card => isKindEnabled(card.kind, disabledKinds));
+    // Counts stay honest for disabled kinds: the chip is dimmed, not dropped.
     const baseCards = filteredCards(state, { ...view, kind: 'all' });
     const shown = cards.slice(0, 150);
     const kindCount = new Set(cards.map(card => card.kind)).size;
@@ -189,7 +267,7 @@ function memoriesView(state, view) {
         ${summaryRow(state)}
         <section class='saga-section saga-memory-section'>
             ${head}
-            ${kindChips(baseCards, view)}
+            ${kindChips(baseCards, view, disabledKinds)}
             <div class='saga-toolbar'>
                 <input id='saga-search' class='text_pole' type='search' placeholder='Search memories…' value='${escapeHtml(view.query)}'>
                 <select id='saga-kind' class='text_pole'>${['all', ...CARD_KINDS].map(kind => `<option value='${kind}'${view.kind === kind ? ' selected' : ''}>${kind === 'all' ? 'All kinds' : (KIND_LABEL[kind] || kind)}</option>`).join('')}</select>
@@ -200,12 +278,14 @@ function memoriesView(state, view) {
         </section>`;
 }
 
-function reviewCards(state) {
-    return state.cards.filter(card => !card.archived && (card.review === 'new' || card.stale || (card.audience === 'private' && !card.knowers.length)));
+function reviewCards(state, disabledKinds = []) {
+    return state.cards.filter(card => !card.archived
+        && isKindEnabled(card.kind, disabledKinds)
+        && (card.review === 'new' || card.stale || (card.audience === 'private' && !card.knowers.length)));
 }
 
-function reviewView(state) {
-    const cards = reviewCards(state);
+function reviewView(state, disabledKinds = []) {
+    const cards = reviewCards(state, disabledKinds);
     return `
         <div class='saga-summary-row'><span><strong>${cards.length}</strong> needing attention</span></div>
         <p class='saga-help'>Extraction runs automatically. These are the records that were uncertain, changed after an edit, or need a name before they can be recalled safely.</p>
@@ -253,16 +333,17 @@ function aboutView(state, settings, owner) {
 
 export function overlayHtml({ state, view, injection, settings, owner, profileLabel }) {
     const activeTab = view.tab === 'story' ? 'memories' : view.tab;
+    const disabledKinds = Array.isArray(settings?.disabledKinds) ? settings.disabledKinds : [];
     const body = activeTab === 'chapters'
-        ? chaptersView(state)
+        ? chaptersView(state, view)
         : activeTab === 'review'
-            ? reviewView(state)
+            ? reviewView(state, disabledKinds)
             : activeTab === 'recall'
                 ? recallView(state, view, injection)
                 : activeTab === 'about'
                     ? aboutView(state, settings, owner)
-                    : memoriesView(state, view);
-    const reviewCount = reviewCards(state).length;
+                    : memoriesView(state, view, disabledKinds);
+    const reviewCount = reviewCards(state, disabledKinds).length;
     return `
         <div class='saga-scrim' data-action='close'></div>
         <div class='saga-panel' role='dialog' aria-modal='true' aria-label='Saga story memory'>
@@ -276,17 +357,73 @@ export function overlayHtml({ state, view, injection, settings, owner, profileLa
             <nav class='saga-tabs' aria-label='Saga sections'>
                 ${TABS.map(tab => `<button type='button' class='saga-tab${activeTab === tab.id ? ' is-active' : ''}' data-tab='${tab.id}' aria-current='${activeTab === tab.id ? 'page' : 'false'}'>${tab.label}${tab.id === 'review' && reviewCount ? `<span class='saga-count'>${reviewCount}</span>` : ''}</button>`).join('')}
             </nav>
-            <div class='saga-body'>${body}</div>
+            <div class='saga-body'><div class='saga-views'>${body}</div></div>
             <footer class='saga-foot'>
                 <span>${escapeHtml(view.status || (view.busy ? 'Reading the latest messages…' : `Profile: ${profileLabel || 'not selected'}`))}</span>
                 <span class='saga-muted'>${settings.enabled ? 'Active' : 'Paused'}</span>
             </footer>
         </div>
-        ${view.editing ? editorHtml(state.cards.find(card => card.id === view.editing) || null, { isNew: view.editing === 'new' }) : ''}`;
+        ${view.editing ? editorHtml(state.cards.find(card => card.id === view.editing) || null, { isNew: view.editing === 'new', disabledKinds }) : ''}
+        ${view.arcEditing ? arcEditorHtml(state.arcs.find(arc => arc.id === view.arcEditing) || null) : ''}
+        ${view.editingKind ? kindManagerHtml(state, disabledKinds) : ''}`;
 }
 
-export function editorHtml(card, { isNew = false } = {}) {
+// Deleting a kind drops every record the model ever filed under it, in this
+// chat and (when cross-chat is on) in the cross-chat vault.
+export function kindManagerHtml(state, disabledKinds = []) {
+    const offList = Array.isArray(disabledKinds) ? disabledKinds : [];
+    const counts = new Map(CARD_KINDS.map(kind => [kind, 0]));
+    for (const card of state?.cards || []) counts.set(card.kind, (counts.get(card.kind) || 0) + 1);
+    const rows = CARD_KINDS.map((kind, position) => {
+        const on = isKindEnabled(kind, offList);
+        const count = counts.get(kind) || 0;
+        return `
+            <li class='saga-kind-row${on ? '' : ' is-off'}' data-kind='${kind}'>
+                <label class='saga-kind-toggle'>
+                    <input type='checkbox' name='enabled' data-kind='${kind}'${on ? ' checked' : ''}>
+                    <span class='saga-kind-chip-dot' data-kind='${kind}' aria-hidden='true'></span>
+                    <span class='saga-kind-name'>${escapeHtml(KIND_LABEL[kind] || kind)}<small>${escapeHtml(kindDescription(kind))}</small></span>
+                </label>
+                <span class='saga-kind-count${count ? '' : ' is-zero'}'>${count} ${count === 1 ? 'memory' : 'memories'}</span>
+                <button id='saga-kind-del-${position}' type='button' class='saga-danger' data-action='kind-delete' data-kind='${kind}' title='${count ? `Delete ${count} ${count === 1 ? 'memory' : 'memories'} of this kind` : 'Nothing to delete'}' aria-label='Delete ${escapeHtml(KIND_LABEL[kind] || kind)} memories'${count ? '' : ' disabled'}>Delete</button>
+            </li>`;
+    }).join('');
+    const off = offList.length;
+    return `
+        <div class='saga-editor-scrim' data-action='kinds-cancel'></div>
+        <div class='saga-editor saga-kind-manager' role='dialog' aria-modal='true' aria-label='Memory kinds'>
+            <h3>Memory kinds</h3>
+            <p class='saga-help'>Turning a kind off stops Saga from extracting, recalling, or asking you to review it. Nothing is deleted. Delete removes every memory of that kind in this chat, and the kind is turned off so it stays gone.</p>
+            <ul class='saga-kind-list'>${rows}</ul>
+            <div class='saga-editor-actions'>
+                <span class='saga-muted'>${off ? `${off} kind${off === 1 ? '' : 's'} off` : 'All 16 kinds on'}</span>
+                <button type='button' data-action='kinds-done'>Done</button>
+            </div>
+        </div>`;
+}
+
+export function arcEditorHtml(arc) {
+    if (!arc) return '';
+    const sources = (arc.cardIds || []).length;
+    return `
+        <div class='saga-editor-scrim' data-action='arc-editor-cancel'></div>
+        <form class='saga-editor' data-saga-form='arc' data-id='${escapeHtml(arc.id)}'>
+            <h3>Edit chapter</h3>
+            <p class='saga-muted'>${escapeHtml(formatRange(arc.from, arc.to))} · ${sources} source memor${sources === 1 ? 'y' : 'ies'}</p>
+            <label>Title<input name='title' class='text_pole' maxlength='120' value='${escapeHtml(arc.title || '')}' required></label>
+            <label>Recap<textarea name='text' class='text_pole' rows='8' maxlength='2400' required>${escapeHtml(arc.text || '')}</textarea></label>
+            <div class='saga-editor-actions'>
+                <button type='button' class='saga-danger' data-action='arc-delete' data-id='${escapeHtml(arc.id)}'>Delete chapter</button>
+                <span class='saga-spacer'></span>
+                <button type='button' data-action='arc-editor-cancel'>Cancel</button>
+                <button type='submit'>Save chapter</button>
+            </div>
+        </form>`;
+}
+
+export function editorHtml(card, { isNew = false, disabledKinds = [] } = {}) {
     const value = card || {};
+    const kinds = CARD_KINDS.filter(kind => isKindEnabled(kind, disabledKinds) || value.kind === kind);
     return `
         <div class='saga-editor-scrim' data-action='editor-cancel'></div>
         <form class='saga-editor' data-saga-form='editor'>
@@ -294,7 +431,7 @@ export function editorHtml(card, { isNew = false } = {}) {
             <label>Title<input name='title' class='text_pole' maxlength='120' value='${escapeHtml(value.title || '')}' required></label>
             <label>Memory<textarea name='text' class='text_pole' rows='5' maxlength='1600' required>${escapeHtml(value.text || '')}</textarea></label>
             <div class='saga-form-row'>
-                <label>Kind<select name='kind'>${CARD_KINDS.map(kind => `<option value='${kind}'${value.kind === kind ? ' selected' : ''}>${KIND_LABEL[kind] || kind}</option>`).join('')}</select></label>
+                <label>Kind<select name='kind'>${kinds.map(kind => `<option value='${kind}'${value.kind === kind ? ' selected' : ''}>${KIND_LABEL[kind] || kind}</option>`).join('')}</select></label>
                 <label>Status<select name='status'>${CARD_STATUS.map(status => `<option value='${status}'${value.status === status ? ' selected' : ''}>${status}</option>`).join('')}</select></label>
                 <label>Importance<input name='importance' type='number' min='1' max='3' value='${Number(value.importance) || 2}'></label>
                 <label>Expiration<select name='expiration'>${EXPIRATIONS.map(expiration => `<option value='${expiration}'${(value.expiration || KIND_EXPIRATION[value.kind] || 'session') === expiration ? ' selected' : ''}>${expiration}</option>`).join('')}</select></label>
@@ -308,6 +445,9 @@ export function editorHtml(card, { isNew = false } = {}) {
             <label class='saga-check'><input name='pinned' type='checkbox'${value.pinned ? ' checked' : ''}> Pin this memory into every relevant context</label>
             ${value.evidence?.length ? `<div class='saga-editor-evidence'><strong>Source</strong>${value.evidence.map(item => `<button type='button' class='saga-evidence' data-action='jump' data-message='${item.message}'>Message ${item.message + 1}</button>`).join(' ')}</div>` : ''}
             <div class='saga-editor-actions'>
+                <button type='button' class='saga-danger' data-action='card-delete' data-id='${escapeHtml(value.id || '')}' data-kind='${escapeHtml(value.kind || '')}'${isNew ? ' disabled' : ''}>${value.archived ? 'Delete archived memory' : 'Delete memory'}</button>
+                <button type='button' data-action='card-archive' data-id='${escapeHtml(value.id || '')}'${isNew ? ' disabled' : ''}>${value.archived ? 'Unarchive' : 'Archive'}</button>
+                <span class='saga-spacer'></span>
                 <button type='submit'>${isNew ? 'Add memory' : 'Save changes'}</button>
                 <button type='button' data-action='editor-cancel'>Cancel</button>
             </div>

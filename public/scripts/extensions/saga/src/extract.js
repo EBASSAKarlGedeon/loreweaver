@@ -1,9 +1,9 @@
 // LLM extraction and chapter rollups. The transport is injected so the
 // parsing and evidence rules can be tested without a browser or an API.
 
-import { addCards } from './store.js';
+import { addArc, addCards } from './store.js';
 import { estimateTokens, nowIso, safeInt, safeStr, truncate } from './util.js';
-import { normalizeArc, normalizeCard } from './schema.js';
+import { isKindEnabled, normalizeArc, normalizeCard } from './schema.js';
 import { buildArcMessages, buildExtractionMessages, buildPromiseMessages, extractContent, hasPromiseLanguage, parseJsonObject, repairMessages } from './prompt.js';
 
 const SIMPLE_KIND_ALIASES = new Map([
@@ -215,6 +215,7 @@ export async function runExtraction({ transport, profileId, context, state, sett
     const end = Math.min(chat.length - 1, safeInt(to, chat.length - 1));
     const start = Math.max(0, safeInt(from, 0));
     if (start > end) return { state, cards: [], warnings: [], raw: '' };
+    const disabledKinds = settings?.disabledKinds || [];
     const knownIds = new Set((state.cards || []).map(card => card.id));
     const messages = buildExtractionMessages({
         chat,
@@ -224,6 +225,7 @@ export async function runExtraction({ transport, profileId, context, state, sett
         characters: (context?.characters || []).map(character => character?.name).filter(Boolean),
         userName: context?.name1 || 'User',
         characterName: context?.name2 || 'Character',
+        disabledKinds,
     });
     const parsed = await requestJson({ transport, profileId, messages, maxTokens, signal, shape: extractionShape, kind: 'cards' });
     const { cards, warnings } = validateCards(extractionShape(parsed), {
@@ -236,7 +238,7 @@ export async function runExtraction({ transport, profileId, context, state, sett
     if (parsed?.__partial) warnings.push('The model reply was cut off; only complete cards were saved. The next window continues after this batch.');
     let allCards = cards;
     const windowText = chat.slice(start, end + 1).map(message => safeStr(message?.mes ?? message?.content)).join('\n');
-    if (!cards.some(card => card.kind === 'promise') && hasPromiseLanguage(windowText)) {
+    if (!cards.some(card => card.kind === 'promise') && hasPromiseLanguage(windowText) && isKindEnabled('promise', disabledKinds)) {
         try {
             const promiseParsed = await requestJson({
                 transport,
@@ -270,14 +272,21 @@ export async function runExtraction({ transport, profileId, context, state, sett
             warnings.push(`Promise check skipped: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
-    const result = addCards(state, allCards, { autoApprove: settings?.autoApprove !== false });
+    const result = addCards(state, allCards, { autoApprove: settings?.autoApprove !== false, disabledKinds });
     const next = {
         ...result.state,
         lastExtractedIndex: Math.max(state.lastExtractedIndex, end),
         lastRunAt: nowIso(),
         lastError: '',
     };
-    return { state: next, cards: result.added, merged: result.merged, warnings, raw: '' };
+    return {
+        state: next,
+        cards: result.added,
+        merged: result.merged,
+        warnings,
+        droppedKinds: [...new Set(result.droppedKinds || [])],
+        raw: '',
+    };
 }
 
 export function nextWindow(context, state, settings) {
@@ -294,7 +303,7 @@ export function arcMessagesFor({ chat, state, from, to }) {
     return buildArcMessages({ chat, from, to, cards: state.cards || [] });
 }
 
-export async function runArc({ transport, profileId, context, state, from, to, maxTokens = 1600, signal = null }) {
+export async function runArc({ transport, profileId, context, state, from, to, maxTokens = 1600, signal = null, disabledKinds = [] }) {
     const chat = Array.isArray(context?.chat) ? context.chat : [];
     const start = Math.max(0, safeInt(from, 0));
     const end = Math.min(chat.length - 1, safeInt(to, chat.length - 1));
@@ -306,7 +315,8 @@ export async function runArc({ transport, profileId, context, state, from, to, m
     });
     const text = truncate(safeStr(parsed?.text ?? parsed?.summary), 1800);
     if (!text) throw new Error('The chapter recap was empty.');
-    const cards = (state.cards || []).filter(card => card.from >= start && card.to <= end && card.audience !== 'private');
+    const cards = (state.cards || []).filter(card => card.from >= start && card.to <= end && card.audience !== 'private'
+        && isKindEnabled(card.kind, disabledKinds));
     const arc = normalizeArc({
         title: safeStr(parsed?.title) || `Chapter ${(state.arcs?.length || 0) + 1}`,
         text,
@@ -317,10 +327,10 @@ export async function runArc({ transport, profileId, context, state, from, to, m
         tokens: estimateTokens(text),
         review: 'auto',
     });
+    const added = addArc(state, arc);
     return {
         state: {
-            ...state,
-            arcs: [...(state.arcs || []), arc],
+            ...added.state,
             lastArcIndex: Math.max(safeInt(state.lastArcIndex, -1), end),
             lastRunAt: nowIso(),
             lastError: '',

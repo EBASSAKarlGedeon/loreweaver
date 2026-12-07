@@ -3,7 +3,7 @@
 
 import { estimateTokens } from './util.js';
 import { mergeVaultCards } from './store.js';
-import { isVisible, visibleCards } from './schema.js';
+import { isKindEnabled, isVisible, visibleCards } from './schema.js';
 import { cardKindBucket, cardLine, queryFromChat, scoreCards, selectArcs, selectCards } from './retrieval.js';
 
 export function resolvePov(context, settings) {
@@ -52,12 +52,13 @@ function finish(target) {
 export function buildInjection({ context, state, settings, vaultCards = [] } = {}) {
     const max = Math.max(200, Number(settings?.maxInjectTokens) || 900);
     const pov = resolvePov(context, settings);
+    const disabledKinds = settings?.disabledKinds || [];
     const allCards = settings?.crossChat ? mergeVaultCards(state?.cards || [], vaultCards || []) : (state?.cards || []);
     const candidates = visibleCards(allCards, {
         pov,
         includeUnreviewed: true,
         minImportance: Number(settings?.minImportance) || 1,
-    });
+    }).filter(card => isKindEnabled(card.kind, disabledKinds));
     const query = queryFromChat(context?.chat, { limit: 3 });
     const lastIndex = Math.max(0, (context?.chat?.length || 1) - 1);
     const promiseSection = section('Promises and debts', 'promise');
@@ -92,6 +93,7 @@ export function buildInjection({ context, state, settings, vaultCards = [] } = {
         lastIndex,
         includeUnreviewed: true,
         minImportance: Number(settings?.minImportance) || 1,
+        disabledKinds,
     });
     const picked = selectCards(scored, { max: Math.max(1, Number(settings?.maxCards) || 8) });
     const buckets = new Map([

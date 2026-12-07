@@ -32,7 +32,78 @@ export const KIND_EXPIRATION = {
     development: 'session',
     detail: 'session',
 };
+export const KIND_DESCRIPTIONS = {
+    event: 'A significant thing that happened.',
+    decision: 'A choice with consequences.',
+    promise: 'A vow, oath, pact, or sworn debt.',
+    relationship: 'The current state and history of a bond.',
+    fact: 'An established truth about the world.',
+    preference: 'What the player enjoys: theme, tone, pacing.',
+    item: 'An object whose ownership or state matters.',
+    thread: 'An unresolved goal, mystery, or plot thread.',
+    world: 'Stable setting lore.',
+    secret: 'Information hidden from named characters.',
+    knowledge: 'What a character knows or believes.',
+    emotion: 'An emotional beat tied to the current scene.',
+    scene: 'Current or recently completed scene detail.',
+    revelation: 'Something discovered or revealed.',
+    development: 'How a relationship or situation changed.',
+    detail: 'A name, object, or place worth keeping for now.',
+};
+export const KIND_PLACEHOLDERS = {
+    event: 'A declared duel',
+    decision: 'She chose exile',
+    promise: 'A sworn debt',
+    relationship: 'Trust earned',
+    fact: 'The river turned red',
+    preference: 'Terse replies',
+    item: 'The brass key',
+    thread: 'The missing heir',
+    world: 'The ash coast',
+    secret: 'The prince is a changeling',
+    knowledge: 'Only the captain knows',
+    emotion: 'Quiet grief',
+    scene: 'The market at dusk',
+    revelation: 'The map was forged',
+    development: 'The allies split',
+    detail: 'The inn called Black Pine',
+};
 export const REVIEW_STATES = ['auto', 'new', 'approved', 'edited', 'rejected'];
+
+export function kindLabel(kind) {
+    return safeStr(kind).replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()) || 'Kind';
+}
+
+export function kindDescription(kind) {
+    return safeStr(KIND_DESCRIPTIONS[kind], kindLabel(kind));
+}
+
+// Disabled kinds are excluded from extraction, injection, and review. The
+// records themselves are never deleted: disabling is reversible.
+export function normalizeDisabledKinds(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const item of list) {
+        const kind = safeStr(item).toLowerCase();
+        if (!CARD_KINDS.includes(kind) || out.includes(kind)) continue;
+        out.push(kind);
+    }
+    return out;
+}
+
+export function isKindEnabled(kind, disabledKinds = []) {
+    if (!Array.isArray(disabledKinds) || !disabledKinds.length) return true;
+    return !disabledKinds.includes(kind);
+}
+
+export function kindExists(kind) {
+    return CARD_KINDS.includes(kind);
+}
+
+export function filterCardsByKinds(cards, disabledKinds = []) {
+    if (!Array.isArray(disabledKinds) || !disabledKinds.length) return Array.isArray(cards) ? cards : [];
+    return (Array.isArray(cards) ? cards : []).filter(card => isKindEnabled(card.kind, disabledKinds));
+}
 export const SCOPES = ['chat', 'character', 'group'];
 
 export const DEFAULT_SETTINGS = {
@@ -52,6 +123,7 @@ export const DEFAULT_SETTINGS = {
     pov: 'auto',
     depth: 3,
     debug: false,
+    disabledKinds: [],
 };
 
 export function normalizeSettings(raw) {
@@ -66,7 +138,7 @@ export function normalizeSettings(raw) {
         arcEvery: clamp(safeInt(value.arcEvery, DEFAULT_SETTINGS.arcEvery), 4, 80),
         batchSize: clamp(safeInt(value.batchSize, DEFAULT_SETTINGS.batchSize), 4, 30),
         recentTurns: clamp(safeInt(value.recentTurns, DEFAULT_SETTINGS.recentTurns), 0, 40),
-        maxInjectTokens: clamp(safeInt(value.maxInjectTokens, DEFAULT_SETTINGS.maxInjectTokens), 200, 4000),
+        maxInjectTokens: clamp(safeInt(value.maxInjectTokens, DEFAULT_SETTINGS.maxInjectTokens), 200, 16384),
         arcBudgetPct: clamp(safeInt(value.arcBudgetPct, DEFAULT_SETTINGS.arcBudgetPct), 20, 80),
         maxCards: clamp(safeInt(value.maxCards, DEFAULT_SETTINGS.maxCards), 1, 24),
         minImportance: clamp(safeInt(value.minImportance, DEFAULT_SETTINGS.minImportance), 1, 3),
@@ -75,6 +147,7 @@ export function normalizeSettings(raw) {
         pov: safeStr(value.pov, 'auto') || 'auto',
         depth: clamp(safeInt(value.depth, DEFAULT_SETTINGS.depth), 0, 20),
         debug: value.debug === true,
+        disabledKinds: normalizeDisabledKinds(value.disabledKinds),
     };
 }
 
@@ -144,12 +217,15 @@ export function normalizeCard(raw, { now = nowIso() } = {}) {
     };
 }
 
+// A deleted chapter keeps a tombstone so the scan cursor only ever moves
+// forward; defining the same range again replaces the earlier tombstone.
 export function normalizeArc(raw, { now = nowIso() } = {}) {
     const value = raw && typeof raw === 'object' ? raw : {};
     const from = safeInt(value.from, -1);
     const to = safeInt(value.to, from);
     return {
         id: safeStr(value.id) || uid('arc'),
+        deleted: value.deleted === true,
         title: safeStr(value.title) || 'Untitled chapter',
         text: safeStr(value.text),
         from,
@@ -194,6 +270,26 @@ export function normalizeState(raw) {
 
 export function makeCard(raw) {
     return normalizeCard({ ...raw, id: safeStr(raw?.id) || uid('card') });
+}
+
+export function deleteArc(state, id, { now = nowIso() } = {}) {
+    const arc = (state?.arcs || []).find(item => item.id === id);
+    if (!arc) return { ok: false, error: 'Chapter not found.' };
+    if (arc.deleted) return { ok: false, error: 'Chapter is already deleted.' };
+    // The tombstone stays in place so the next rollup resumes after this range
+    // instead of re-summarizing it; a newer scan covers it again.
+    Object.assign(arc, {
+        deleted: true,
+        archived: false,
+        title: 'Deleted chapter',
+        text: '',
+        tokens: 0,
+        cardIds: [],
+        deletedTitle: arc.title,
+        deletedWords: (arc.text || '').split(/\s+/).filter(Boolean).length,
+        updatedAt: now,
+    });
+    return { ok: true, arc };
 }
 
 export function makeArc(raw) {

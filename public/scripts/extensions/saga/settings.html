@@ -20,7 +20,7 @@
                 <label class='saga-setrow' for='saga-set-auto-every'><span class='saga-setlabel'>Extract every</span><input type='number' id='saga-set-auto-every' min='2' max='30' step='1' class='text_pole'><small>messages</small></label>
                 <label class='saga-setrow' for='saga-set-arc-every'><span class='saga-setlabel'>Chapter every</span><input type='number' id='saga-set-arc-every' min='4' max='80' step='1' class='text_pole'><small>messages</small></label>
                 <label class='saga-setrow' for='saga-set-batch'><span class='saga-setlabel'>Batch size</span><input type='number' id='saga-set-batch' min='4' max='30' step='1' class='text_pole'><small>messages per call</small></label>
-                <label class='saga-setrow' for='saga-set-budget'><span class='saga-setlabel'>Context budget</span><input type='number' id='saga-set-budget' min='200' max='4000' step='50' class='text_pole'><small>tokens injected</small></label>
+                <label class='saga-setrow' for='saga-set-budget'><span class='saga-setlabel'>Context budget</span><input type='number' id='saga-set-budget' min='200' max='16384' step='1' class='text_pole'><small>tokens injected</small></label>
                 <label class='saga-setrow' for='saga-set-arc-pct'><span class='saga-setlabel'>Chapter share</span><input type='number' id='saga-set-arc-pct' min='20' max='80' step='5' class='text_pole'><small>% of budget</small></label>
                 <label class='saga-setrow' for='saga-set-cards'><span class='saga-setlabel'>Memory limit</span><input type='number' id='saga-set-cards' min='1' max='24' step='1' class='text_pole'><small>cards per prompt</small></label>
                 <label class='saga-setrow' for='saga-set-recent'><span class='saga-setlabel'>Recent verbatim</span><input type='number' id='saga-set-recent' min='0' max='40' step='1' class='text_pole'><small>turns kept</small></label>
@@ -52,6 +52,12 @@
                 <small class='saga-sethint'>Private memories are only visible to the selected point of view. Auto uses the last character who spoke.</small>
             </label>
 
+            <div class='saga-setrow'>
+                <span class='saga-setlabel'>Memory kinds</span>
+                <div id='saga-set-kinds' class='saga-setkinds' role='group' aria-label='Enabled memory kinds'></div>
+                <small class='saga-sethint'>A kind that is off is not extracted, recalled, or queued for review. Its existing memories are kept. Deletion lives in the Memories tab, under Kinds.</small>
+            </div>
+
             <div class='saga-setactions'>
                 <button type='button' id='saga-set-scan' class='menu_button'>Scan new</button>
                 <button type='button' id='saga-set-scan-all' class='menu_button'>Scan all</button>
@@ -59,6 +65,7 @@
                 <button type='button' id='saga-set-export' class='menu_button'>Export</button>
                 <button type='button' id='saga-set-import' class='menu_button'>Import</button>
                 <button type='button' id='saga-set-clear' class='menu_button'>Clear</button>
+                <button type='button' id='saga-set-kinds-open' class='menu_button'>Memory kinds…</button>
             </div>
             <input type='file' id='saga-set-file' accept='application/json,.json' hidden>
             <small id='saga-set-status' class='saga-setstatus'>Ready.</small>

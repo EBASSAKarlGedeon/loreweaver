@@ -43,6 +43,12 @@ Every memory kind has a tinted badge in `class="saga-card-badges"`. The colour i
 
 State badges (Review, Private, Pinned, Stale, Scene-bound, Open) stay neutral or semantic so they never compete with the kind colour.
 
+Every chapter carries **Edit**, **Archive**, and **Delete**; archived chapters move to an Archived panel behind the toolbar and offer **Unarchive**. Delete leaves a tombstone (title and word count kept, text cleared) so the "already read" cursor never moves backwards, and the Deleted panel offers **Undo** — the chapter title comes back, its text does not. Rescanning that range writes a fresh chapter over the tombstone.
+
+Every memory card carries **Edit** (with **Save**, **Archive**, **Unarchive**, and **Delete** inside the editor). Delete asks for confirmation and also removes the cross-chat copy when the card lives in the vault.
+
+The kind strip ends with a **Kinds ⚙** button that opens the Memory kinds manager: one row per kind with an on/off toggle and a **Delete**. Turning a kind off is non-destructive — Saga stops extracting it, recalling it, injecting it, and asking you to review it, and the kind's chips are dimmed instead of hidden. **Delete** removes every memory of that kind in this chat (and their vault copies) and then turns the kind off, so it stays gone; at least one kind is always left on.
+
 ## Memory types
 
 Saga uses a Smart-Memory-style split between durable long-term records and session-level detail.
@@ -93,7 +99,8 @@ Extraction defaults to `2`. The user can raise or lower importance while editing
 2. **Reviewed** — low-confidence records, missing knowers, stale records, and high-impact records can wait in Review.
 3. **Active** — eligible for retrieval and injection.
 4. **Superseded** — replaced by a newer record; kept for history and provenance.
-5. **Archived** — intentionally retired, never silently deleted by extraction.
+5. **Archived** — intentionally retired, never silently deleted by extraction. Reversible at any time.
+6. **Deleted** — removed by the user. A chapter leaves a tombstone; a card is removed outright. Neither is ever re-created automatically.
 
 Editing a message, swiping, or deleting marks affected cards and chapters stale. Stale records are excluded from injection until they are edited, approved, or rebuilt. Deleting a message shifts later evidence indices rather than leaving broken links.
 
@@ -132,6 +139,7 @@ Near-duplicates are diversified. The final block has a hard token budget, stable
 - Cross-chat cards live under `saga:v1:<scope>:<owner>` in `localStorage`.
 - Export/import covers chats and the cross-chat vault; import validates and normalizes records.
 - `Clear` removes only the current chat's Saga state.
+- `disabledKinds` in settings holds the kinds turned off by the Memory kinds manager; it is a preference, so it persists across chats and is wiped only by resetting settings, never by `Clear`.
 - Mobile-safe full-screen overlay; desktop uses a fixed panel.
 
 ## Development

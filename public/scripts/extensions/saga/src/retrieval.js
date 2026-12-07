@@ -1,7 +1,7 @@
 // Deterministic retrieval. Embeddings are optional later; this path must
 // always work offline and explain why a memory was selected.
 
-import { cardTerms, isExpired, isLive, isVisible } from './schema.js';
+import { cardTerms, isExpired, isKindEnabled, isLive, isVisible } from './schema.js';
 import { jaccard, normalizeText, tokenize, truncate } from './util.js';
 
 export function queryFromChat(chat, { limit = 3 } = {}) {
@@ -41,12 +41,13 @@ function lexicalScore(queryTerms, docTerms, idf) {
     return { score, matched };
 }
 
-export function scoreCards(cards, query, { pov = '', lastIndex = 0, includeUnreviewed = true, minImportance = 1 } = {}) {
+export function scoreCards(cards, query, { pov = '', lastIndex = 0, includeUnreviewed = true, minImportance = 1, disabledKinds = [] } = {}) {
     const queryTerms = tokenize(query);
     const candidates = (cards || []).filter(card =>
         isLive(card, { includeUnreviewed })
         && !isExpired(card, lastIndex)
         && card.importance >= minImportance
+        && isKindEnabled(card.kind, disabledKinds)
         && isVisible(card, pov));
     const docs = candidates.map(cardTerms);
     const idf = idfFor(docs);
@@ -98,7 +99,7 @@ export function selectCards(scored, { max = 8 } = {}) {
 
 export function scoreArcs(arcs, query, { lastIndex = 0 } = {}) {
     const queryTerms = tokenize(query);
-    const live = (arcs || []).filter(arc => !arc.stale && !arc.archived && arc.text);
+    const live = (arcs || []).filter(arc => !arc.stale && !arc.archived && !arc.deleted && arc.text);
     const docs = live.map(arc => tokenize(`${arc.title} ${arc.text} ${(arc.characters || []).join(' ')}`));
     const idf = idfFor(docs);
     return live.map((arc, index) => {
@@ -114,7 +115,7 @@ export function scoreArcs(arcs, query, { lastIndex = 0 } = {}) {
 }
 
 export function selectArcs(arcs, query, { max = 4, lastIndex = 0 } = {}) {
-    const ordered = [...(arcs || [])].filter(arc => !arc.stale && !arc.archived && arc.text).sort((a, b) => a.from - b.from);
+    const ordered = [...(arcs || [])].filter(arc => !arc.stale && !arc.archived && !arc.deleted && arc.text).sort((a, b) => a.from - b.from);
     if (!ordered.length) return [];
     const first = ordered[0];
     const latest = ordered[ordered.length - 1];
