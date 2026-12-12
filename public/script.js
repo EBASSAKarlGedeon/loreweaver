@@ -1064,6 +1064,9 @@ export async function printCharacters(fullRefresh = false) {
             }
             localizePagination($('#rm_print_characters_pagination'));
 
+            // Emitted once the list is complete, whatever caused the reprint:
+            // load, import, edit, or a character delete (which also took its
+            // chat files). Chat/character-dependent UIs re-read their data here.
             eventSource.emit(event_types.CHARACTER_PAGE_LOADED);
         },
         afterSizeSelectorChange: function (e, size) {
