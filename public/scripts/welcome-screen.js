@@ -34,6 +34,7 @@ import { t } from './i18n.js';
 import { callGenericPopup, POPUP_TYPE } from './popup.js';
 import { getMessageTimeStamp } from './RossAscends-mods.js';
 import { renderTemplateAsync } from './templates.js';
+import { getRecentChatFromElement } from './recent-chat-rows.js';
 import { accountStorage } from './util/AccountStorage.js';
 import { clamp, flashHighlight, isElementInViewport, sortMoments, timestampToMoment } from './utils.js';
 
@@ -221,7 +222,7 @@ export function getPermanentAssistantAvatar() {
  * @param {object} param Additional parameters
  * @param {boolean} [param.force] If true, forces clearing of the welcome screen.
  * @param {boolean} [param.expand] If true, expands the recent chats section.
- * @returns {Promise<void>}
+ * @returns {Promise<RecentChat[]|void>} The chats that were rendered, if any.
  */
 export async function openWelcomeScreen({ force = false, expand = false } = {}) {
     const currentChatId = getCurrentChatId();
@@ -246,6 +247,7 @@ export async function openWelcomeScreen({ force = false, expand = false } = {}) 
     await unshallowPermanentAssistant();
     sendAssistantMessage();
     sendWelcomePrompt();
+    return recentChats;
 }
 
 /**
@@ -355,14 +357,14 @@ async function sendWelcomePanel(chats, expand = false) {
         });
         fragment.querySelectorAll('.recentChat').forEach((item) => {
             item.addEventListener('click', () => {
-                const avatarId = item.getAttribute('data-avatar');
-                const groupId = item.getAttribute('data-group');
-                const fileName = item.getAttribute('data-file');
-                if (avatarId && fileName) {
-                    void openRecentCharacterChat(avatarId, fileName);
+                const recentChat = getRecentChatFromElement(chats, item);
+                if (!recentChat) {
+                    return;
                 }
-                if (groupId && fileName) {
-                    void openRecentGroupChat(groupId, fileName);
+                if (recentChat.is_group) {
+                    void openRecentGroupChat(recentChat.group, recentChat.chat_name);
+                } else {
+                    void openRecentCharacterChat(recentChat.avatar, recentChat.chat_name);
                 }
             });
         });
@@ -390,8 +392,8 @@ async function sendWelcomePanel(chats, expand = false) {
             });
         });
         fragment.querySelectorAll('.recentChat.group').forEach((groupChat) => {
-            const groupId = groupChat.getAttribute('data-group');
-            const group = groups.find(x => x.id === groupId);
+            const recentChat = getRecentChatFromElement(chats, groupChat);
+            const group = groups.find(x => x.id === recentChat?.group);
             if (group) {
                 const avatar = groupChat.querySelector('.avatar');
                 if (!avatar) {
@@ -405,17 +407,14 @@ async function sendWelcomePanel(chats, expand = false) {
             renameButton.addEventListener('click', (event) => {
                 event.stopPropagation();
                 const chatItem = renameButton.closest('.recentChat');
-                if (!chatItem) {
+                const recentChat = getRecentChatFromElement(chats, chatItem);
+                if (!recentChat) {
                     return;
                 }
-                const avatarId = chatItem.getAttribute('data-avatar');
-                const groupId = chatItem.getAttribute('data-group');
-                const fileName = chatItem.getAttribute('data-file');
-                if (avatarId && fileName) {
-                    void renameRecentCharacterChat(avatarId, fileName);
-                }
-                if (groupId && fileName) {
-                    void renameRecentGroupChat(groupId, fileName);
+                if (recentChat.is_group) {
+                    void renameRecentGroupChat(recentChat.group, recentChat.chat_name);
+                } else {
+                    void renameRecentCharacterChat(recentChat.avatar, recentChat.chat_name);
                 }
             });
         });
@@ -423,17 +422,14 @@ async function sendWelcomePanel(chats, expand = false) {
             deleteButton.addEventListener('click', (event) => {
                 event.stopPropagation();
                 const chatItem = deleteButton.closest('.recentChat');
-                if (!chatItem) {
+                const recentChat = getRecentChatFromElement(chats, chatItem);
+                if (!recentChat) {
                     return;
                 }
-                const avatarId = chatItem.getAttribute('data-avatar');
-                const groupId = chatItem.getAttribute('data-group');
-                const fileName = chatItem.getAttribute('data-file');
-                if (avatarId && fileName) {
-                    void deleteRecentCharacterChat(avatarId, fileName);
-                }
-                if (groupId && fileName) {
-                    void deleteRecentGroupChat(groupId, fileName);
+                if (recentChat.is_group) {
+                    void deleteRecentGroupChat(recentChat.group, recentChat.chat_name);
+                } else {
+                    void deleteRecentCharacterChat(recentChat.avatar, recentChat.chat_name);
                 }
             });
         });
@@ -441,13 +437,7 @@ async function sendWelcomePanel(chats, expand = false) {
             pinButton.addEventListener('click', async (event) => {
                 event.stopPropagation();
                 const chatItem = pinButton.closest('.recentChat');
-                if (!chatItem) {
-                    return;
-                }
-                const avatarId = chatItem.getAttribute('data-avatar');
-                const groupId = chatItem.getAttribute('data-group');
-                const fileName = chatItem.getAttribute('data-file');
-                const recentChat = chats.find(c => c.chat_name === fileName && ((c.is_group && c.group === groupId) || (!c.is_group && c.avatar === avatarId)));
+                const recentChat = getRecentChatFromElement(chats, chatItem);
                 if (!recentChat) {
                     console.error('Recent chat not found for pinning.');
                     return;
@@ -660,18 +650,16 @@ async function refreshWelcomeScreen({ flashChat = null } = {}) {
     const scrollHeight = chatElement.scrollHeight;
     const expand = chatElement.querySelectorAll('button.showMoreChats.rotated').length > 0;
 
-    await openWelcomeScreen({ force: true, expand });
+    const renderedChats = await openWelcomeScreen({ force: true, expand });
 
     // Restore scroll position or flash specific chat
     if (flashChat) {
-        const recentChats = Array.from(chatElement.querySelectorAll('.recentChat'));
-        const chatToFlash = recentChats.find(el => {
-            const file = el.getAttribute('data-file');
-            const group = el.getAttribute('data-group');
-            const avatar = el.getAttribute('data-avatar');
-            return file === flashChat.chat_name &&
-                ((flashChat.is_group && group === flashChat.group) || (!flashChat.is_group && avatar === flashChat.avatar));
-        });
+        const index = Array.isArray(renderedChats)
+            ? renderedChats.findIndex(c => c.file_name === flashChat.file_name && c.avatar === flashChat.avatar && c.group === flashChat.group)
+            : -1;
+        const chatToFlash = index >= 0
+            ? chatElement.querySelector(`.recentChat[data-chat-index="${index}"]`)
+            : null;
         if (chatToFlash instanceof HTMLElement) {
             if (!isElementInViewport(chatToFlash)) {
                 chatElement.scrollTop = chatToFlash.offsetTop - chatElement.offsetTop - (chatToFlash.clientHeight / 2);
