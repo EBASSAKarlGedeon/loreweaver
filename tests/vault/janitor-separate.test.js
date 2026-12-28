@@ -3,11 +3,15 @@ import {
     extractCard,
     extractCharName,
     extractFirstMessage,
+    expandJanitorPronouns,
     extractScenario,
     extractExample,
+    getContextContent,
+    janitorPronounGender,
     getSystemContent,
     loosePattern,
     mergeLorebookTexts,
+    replaceCharMacro,
     restoreMacros,
     separate,
     splitEntries,
@@ -124,6 +128,70 @@ describe('separate', () => {
     });
 });
 
+/**
+ * The shape JanitorAI started sending on 2026-12-12: the system message carries
+ * only the card, and the closed lorebook arrives as a `<context>` block in the
+ * last user message, above the user's own line.
+ */
+function contextPrompt({ card = "You are Anna Lee, a lamp-lighter.\nShe keeps a brass key.", lore = ['The lighthouse keeper is her brother.', 'The key opens the north tower.'] } = {}) {
+    const system = [
+        '[You are a creative writer.]',
+        `<{{char}}'s Persona>\n${card}\n</{{char}}'s Persona>`,
+        '<UserPersona>\nYou are Yang, a traveller.\n</UserPersona>',
+        '<Scenario>\nA foggy harbour at dusk.\n</Scenario>',
+    ].join('\n\n');
+    return {
+        messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: '.' },
+            { role: 'assistant', content: 'The lamp catches.' },
+            { role: 'user', content: `<context>\n${lore.join('\n\n')}\n</context>\n\nYang: .` },
+        ],
+    };
+}
+
+describe('getContextContent', () => {
+    test('reads every context block out of user messages, ignoring the user line after it', () => {
+        const content = getContextContent(contextPrompt());
+        expect(content).toContain('lighthouse keeper');
+        expect(content).toContain('north tower');
+        expect(content).not.toContain('Yang: .');
+        expect(content).not.toContain('<context>');
+    });
+
+    test('a payload without context blocks answers empty', () => {
+        expect(getContextContent(assembledPrompt())).toBe('');
+        expect(getContextContent(null)).toBe('');
+        expect(getContextContent({ messages: [{ role: 'system', content: '<context>x</context>' }] })).toBe('');
+    });
+});
+
+describe('separate — context shape', () => {
+    test('the context block is the closed lorebook', () => {
+        const result = separate(contextPrompt());
+        expect(result.entries).toEqual(['The lighthouse keeper is her brother.', 'The key opens the north tower.']);
+        expect(result.lorebookText).not.toContain('lamp-lighter');
+        expect(result.lorebookText).not.toContain('Yang');
+    });
+
+    test('lore present in both places is merged without duplicates', () => {
+        const payload = assembledPrompt();
+        payload.messages.push({
+            role: 'user',
+            content: '<context>\nThe lighthouse keeper is her brother.\n\nThe key opens the north tower.\n</context>\n\nYang: .',
+        });
+        const result = separate(payload);
+        expect(result.entries).toHaveLength(2);
+    });
+
+    test('public entries are subtracted from the context block too', () => {
+        const lore = ["It's the keeper's boat — not hers.", 'Private entry.'];
+        const result = separate(contextPrompt({ lore }), { publicContents: ["It’s the keeper’s boat – not hers."] });
+        expect(result.entries).toEqual(['Private entry.']);
+        expect(result.removed.some(block => block.label === 'publicLorebook')).toBe(true);
+    });
+});
+
 describe('loosePattern', () => {
     test('escapes metacharacters and treats the glyph variants as one class', () => {
         const source = loosePattern("a.b (c) 'q' - x");
@@ -171,6 +239,74 @@ describe('restoreMacros', () => {
     test('short user names are ignored like short character names', () => {
         expect(restoreMacros('Al met Anna.', { userNames: ['Al', ''], charNames: ['Anna'] }))
             .toBe('Al met {{char}}.');
+    });
+});
+
+describe('replaceCharMacro', () => {
+    test('the macro becomes the short chat name, including mid-word', () => {
+        expect(replaceCharMacro('{{char}}ko "{{char}}" Yamada', 'Nao')).toBe('Naoko "Nao" Yamada');
+        expect(replaceCharMacro('no macro here', 'Nao')).toBe('no macro here');
+    });
+
+    test('an empty chat name leaves the text untouched', () => {
+        expect(replaceCharMacro('{{char}} smiles.', '')).toBe('{{char}} smiles.');
+        expect(replaceCharMacro('{{char}} smiles.', '  ')).toBe('{{char}} smiles.');
+        expect(replaceCharMacro(null, 'Nao')).toBe('');
+    });
+});
+
+describe('expandJanitorPronouns', () => {
+    test('expands all four persona macros as "he" by default', () => {
+        // A field that opens with a macro opens a sentence, so it is capitalised.
+        expect(expandJanitorPronouns('{{sub}} hugs {{obj}}. {{poss}} hand, {{poss_p}}.'))
+            .toBe('He hugs him. His hand, his.');
+        expect(expandJanitorPronouns('and {{sub}} is here.', 'he')).toBe('and he is here.');
+    });
+
+    test('expands them as "she" when chosen', () => {
+        expect(expandJanitorPronouns('{{sub}} hugs {{obj}}. {{poss}} hand, {{poss_p}}.', 'she'))
+            .toBe('She hugs her. Her hand, hers.');
+    });
+
+    test('capitalises at a sentence start, not mid-sentence', () => {
+        expect(expandJanitorPronouns('He left. {{obj}} stayed. "{{sub}} is mad." *{{poss}} fault*'))
+            .toBe('He left. Him stayed. "He is mad." *His fault*');
+    });
+
+    test("{{sub}}'s is a contraction before a copula word and a possessive otherwise", () => {
+        expect(expandJanitorPronouns("{{sub}}'s father left.")).toBe('His father left.');
+        expect(expandJanitorPronouns("After that, {{sub}}'s father left.")).toBe('After that, his father left.');
+        expect(expandJanitorPronouns("He said {{sub}}'s not going.")).toBe("He said he's not going.");
+        expect(expandJanitorPronouns("Nobody asks why {{sub}}’s always the one.")).toBe("Nobody asks why he’s always the one.");
+        expect(expandJanitorPronouns("The book is {{sub}}'s.", 'she')).toBe('The book is her.');
+    });
+
+    test('a repeated list item is collapsed instead of duplicated', () => {
+        expect(expandJanitorPronouns('Use he, him, his, {{poss_p}}, and {{ref}} for {{user}}.'))
+            .toBe('Use he, him, his, and {{ref}} for {{user}}.');
+        // "her, hers" is not a duplicate, so the she list keeps both.
+        expect(expandJanitorPronouns('Use she, her, her, {{poss_p}}, and {{ref}}.', 'she'))
+            .toBe('Use she, her, her, hers, and {{ref}}.');
+    });
+
+    test('leaves real SillyTavern macros and macro-free text alone', () => {
+        expect(expandJanitorPronouns('{{char}} smiles at {{user}}.')).toBe('{{char}} smiles at {{user}}.');
+        expect(expandJanitorPronouns('nothing here')).toBe('nothing here');
+        expect(expandJanitorPronouns(null)).toBe('');
+    });
+
+    test('counts every occurrence it replaced', () => {
+        const counter = { n: 0 };
+        expandJanitorPronouns('{{sub}} and {{obj}} and {{poss}} and {{poss_p}}.', 'he', counter);
+        expect(counter.n).toBe(4);
+    });
+
+    test('janitorPronounGender accepts only "she" explicitly', () => {
+        expect(janitorPronounGender('she')).toBe('she');
+        expect(janitorPronounGender(' SHE ')).toBe('she');
+        expect(janitorPronounGender('he')).toBe('he');
+        expect(janitorPronounGender('they')).toBe('he');
+        expect(janitorPronounGender(undefined)).toBe('he');
     });
 });
 

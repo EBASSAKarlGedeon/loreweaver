@@ -227,6 +227,10 @@ export async function runExtraction({ transport, profileId, context, state, sett
         characterName: context?.name2 || 'Character',
         disabledKinds,
     });
+    const trackWorld = settings?.assisted && settings?.gmExtract;
+    if (trackWorld) {
+        messages[0].content += '\nAlso optionally include a top-level "world" object with "facts":[{"key":"state name","value":"confirmed value"}] and "conditions":[{"kind":"phrase|fact|clock","value":"literal phrase, key=value or YYYY-MM-DD HH:mm","issue":"established future event","consult":false}]. Only include explicit public developments. Never infer private knowledge.';
+    }
     const parsed = await requestJson({ transport, profileId, messages, maxTokens, signal, shape: extractionShape, kind: 'cards' });
     const { cards, warnings } = validateCards(extractionShape(parsed), {
         chat,
@@ -282,6 +286,10 @@ export async function runExtraction({ transport, profileId, context, state, sett
     return {
         state: next,
         cards: result.added,
+        worldUpdates: trackWorld && parsed?.world ? {
+            facts: parsed.world.facts,
+            conditions: Array.isArray(parsed.world.conditions) ? parsed.world.conditions.slice(0, 3) : [],
+        } : null,
         merged: result.merged,
         warnings,
         droppedKinds: [...new Set(result.droppedKinds || [])],
@@ -376,8 +384,9 @@ export function arcWindow(state, context, settings) {
     const from = Math.max(0, safeInt(state?.lastArcIndex, -1) + 1);
     const to = Math.min(length - 1, safeInt(state?.lastExtractedIndex, -1));
     if (from > to) return null;
-    if (to - from + 1 < Math.max(4, safeInt(settings?.arcEvery, 12))) return null;
-    return { from, to };
+    const size = Math.max(4, safeInt(settings?.arcEvery, 12));
+    if (to - from + 1 < size) return null;
+    return { from, to: from + size - 1 };
 }
 
 export function extractionAvailable(context, state, settings) {

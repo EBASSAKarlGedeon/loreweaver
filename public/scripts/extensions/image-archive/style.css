@@ -1,0 +1,25 @@
+#image-archive-panel {
+    width: min(820px, 94vw);
+    max-height: 85dvh;
+    overflow: auto;
+    background: var(--SmartThemeBlurTintColor);
+    backdrop-filter: blur(18px);
+    color: var(--SmartThemeBodyColor);
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 12px;
+    padding: 18px;
+}
+#image-archive-panel::backdrop { background: #0008; }
+#image-archive-panel .archive-row {
+    display: grid;
+    grid-template-columns: 85px minmax(0, 1fr);
+    gap: 12px;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+    padding: 12px 0;
+    overflow-wrap: anywhere;
+}
+#image-archive-panel img { width: 85px; height: 105px; object-fit: contain; }
+#image-archive-panel .menu_button, #image-archive-settings .menu_button { width: auto; }
+#image-archive-panel small { display: block; opacity: .85; margin: 4px 0; }
+#image-archive-panel select { max-width: 100%; }
+#image-archive-panel h3 { margin: 6px 0; }

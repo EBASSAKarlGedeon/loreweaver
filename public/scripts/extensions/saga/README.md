@@ -2,7 +2,36 @@
 
 A standalone SillyTavern / Loreweaver extension for long-form story memory. It keeps the recent chat verbatim, compresses older story into chapters, and preserves durable facts as typed, evidence-backed memory cards. It is designed for 500+ turn chats, group chats, and private knowledge without requiring an embedding database.
 
-Status: working prototype (`0.1.0`). Chat data is stored per chat; cross-chat promotion is opt-in and stored in browser `localStorage`.
+Version `0.2.0`. Chat data is stored per chat. Cross-chat promotion is opt-in and stored in browser `localStorage`.
+
+## Game Master
+
+In Saga settings, expand **Game Master · Assisted mode**, select a supported Connection Manager profile and enable the Game Master. This opt-in setting applies across chats. Rules, world facts, conditions and the last 100 decisions are saved separately in each chat's `sagaGM` metadata. Rebuilding memories leaves them intact. Export includes this data. Import merges world records, requires activation of outstanding imported conditions and leaves local call history intact.
+
+- **Silent** uses manual questions and scheduled events.
+- **Assisted** also injects the editable narrator protocol at system depth 1. A final control line such as `<gm>Which testimony is admissible?</gm>` queues a request. Only one line following narrative text, up to 20 words and 240 characters, is accepted. Ordinary replies require no metadata.
+- **Automatic** also checks your configured phrases against player actions outside double quotes and parenthesized OOC notes. These are literal normalized phrases, with no built-in genre vocabulary.
+
+Variant C is the default. Custom narrator instructions are preserved. Choose **Restore default protocol** to replace a custom protocol with Variant C.
+
+**Detect time skips and progression** defaults on in Assisted and Automatic. Before narration, Saga checks the English player message for jumps of a week or more, multi-day sustained effort and explicit unresolved milestones. For example, “I rehearse for three weeks” or “I attempt to qualify for the final” can request a ruling. The check ignores double-quoted dialogue, parenthesized OOC notes and common plans or settled outcomes. It uses language patterns and may miss paraphrases or misread ambiguous narration. It does not track skill points or infer the passage of time from real-world dates. Local detection and pending requests share a single GM call and the usual limits.
+
+Dismiss a pending request in settings or start the next player message with “Skip GM”. Unsent narrator and manual requests expire on reload. A request can send current Saga memories, relevant world state and up to six recent non-system messages (last 2,048 characters each) to the GM profile. It omits the prose preset. A GM call can cost credits. No classifier call is made.
+
+The default limit counts three attempts per rolling ten player turns, including failures, across reloads. Manual and scheduled questions bypass the optional cooldown, but still count toward this limit. Due questions are combined and deferred if over budget. Other suppressed requests are dropped. A failed scheduled request is marked failed rather than repeatedly billed. The limit applies to this chat only.
+
+### World state and rulings
+
+Open **World state and rulings** to request a fresh decision, retire a ruling, set a fact or schedule a one-time condition. Choose a trigger and enter its value, then put the known consequence in the event field. Check **Request a paid ruling when due** only if a fresh decision is needed. Local events are injected without a GM request. Conditions are checked at player turns, not by a background timer.
+
+- **After N** counts player turns from creation or activation.
+- **Phrase** checks the latest pair of messages, including dialogue.
+- **Fact** supports equality, inequality and numeric comparisons such as `attempts>=3`. Use Set fact with `attempts=3` to update it.
+- **Story time** uses the latest recognized narrator header, either ISO date and time or a day and clock such as `Day 1 19:00`. The latter also reads Frankenstein headers with AM/PM clocks. Story time advances only when the transcript records it.
+
+The GM can return NONE, a single event outcome, or encounter constraints for up to ten player turns. Plain text, missing durations and zero default to the current turn. Legacy unpinned zero-duration rulings expire at their source turn. New GM facts expire alongside the ruling. Use **Keep** on a ruling or fact to retain it across turns until retired or invalidated. Older facts without expiry remain available for review. GM-proposed paid conditions and all optional memory-extraction suggestions require activation. Extraction uses the existing request and may lag the live scene. Facts are shared context, so avoid recording secrets there.
+
+Saga reuses the same turn's result on regeneration and suppresses matching active questions after normalization. Keywords and shared terms select other relevant constraints for system depth 0. Matching is local and can miss paraphrases. Use a manual request to reconsider an existing decision. Edits, swipes and deletions invalidate affected and later derived records. Review the recent decisions list for the reason a ruling was reused, deferred or requested.
 
 ## Install
 

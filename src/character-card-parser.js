@@ -4,6 +4,14 @@ import { Buffer } from 'node:buffer';
 import encode from './png/encode.js';
 import extract from 'png-chunks-extract';
 import PNGtext from 'png-chunk-text';
+import _ from 'lodash';
+
+/** Removes fields that are not meant to be shared. */
+export function unsetPrivateFields(char) {
+    _.set(char, 'fav', false);
+    _.set(char, 'data.extensions.fav', false);
+    _.unset(char, 'chat');
+}
 
 /**
  * Writes Character metadata to a PNG image buffer.

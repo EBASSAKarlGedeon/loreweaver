@@ -1,3 +1,4 @@
+import { substituteArchivedImages } from './scripts/card-images.js';
 import {
     showdown,
     moment,
@@ -1909,6 +1910,9 @@ export function messageFormatting(mes, ch_name, isSystem, isUser, messageId, san
         ADD_TAGS: ['custom-style'],
         ...sanitizerOverrides,
     };
+    if (!isUser && !isSystem && Number(messageId) === 0) {
+        mes = substituteArchivedImages(mes, characters[this_chid]?.avatar);
+    }
     mes = encodeStyleTags(mes);
     mes = DOMPurify.sanitize(mes, config);
     mes = decodeStyleTags(mes, { prefix: '.mes_text ' });
@@ -3659,7 +3663,7 @@ class StreamingProcessor {
             }
 
             const formattedText = messageFormatting(
-                processedText,
+                globalThis.Saga?.filterStreamingText?.(processedText) ?? processedText,
                 chat[messageId].name,
                 chat[messageId].is_system,
                 chat[messageId].is_user,
@@ -9745,6 +9749,7 @@ export async function createOrEditCharacter(e) {
             }
 
             const avatarId = await fetchResult.text();
+            document.dispatchEvent(new CustomEvent('loreweaver:card-imported', { detail: avatarId }));
 
             $('#character_cross').trigger('click'); //closes the advanced character editing popup
             const fields = [
@@ -10530,6 +10535,7 @@ export async function importCharacter(file, { preserveFileName = '', importTags 
                 await importCharactersTags([avatarFileName]);
                 selectImportedChar(data.file_name);
             }
+            document.dispatchEvent(new CustomEvent('loreweaver:card-imported', { detail: avatarFileName }));
             return avatarFileName;
         }
     } catch (error) {

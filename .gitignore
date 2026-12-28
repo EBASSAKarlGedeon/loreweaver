@@ -68,3 +68,26 @@ test-results/
 public/scripts/extensions/rpg-engine/
 # weavers-vault lives as a standalone git clone (github.com/EBASSAKarlGedeon/weavers-fault)
 public/scripts/extensions/weavers-vault/
+/extras/
+
+# Local character assets and recovery outputs
+/Lucy-Recovery/build-*/
+/Lucy-Recovery/Release/
+/Lucy-Recovery/*.txt
+/Lucy-Recovery/*.json
+/docs/kanbara/
+/docs/ReVardanis-continuation.md
+
+# Chapter inputs, transcripts and previews
+/Luna_Blind_Chapter_4/
+/chapter*-preview/
+/StoneScape_Chapter_*_transcript.md
+/Chapter_4_comparison.md
+/tools/webtoon-data/*.txt
+
+# Local diagnostics and generated caches
+/.tmp-*
+/debug.log
+/saga-memory-type-coverage.html
+/Floating-Viewer-audit.md
+__pycache__/

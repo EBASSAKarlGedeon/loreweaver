@@ -32,7 +32,7 @@ describe('buildLorebook', () => {
         const entries = Object.values(book.entries);
         expect(entries).toHaveLength(2);
         expect(entries[0].comment).toBe('Present Characters');
-        expect(entries[0].position).toBe(4);
+        expect(entries[0].position).toBe(1);
         expect(entries[0].depth).toBe(10);
         expect(entries[0].constant).toBe(false);
         expect(entries[0].order).toBe(100);

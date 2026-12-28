@@ -194,6 +194,38 @@ export function janitorRestorePlan(snapshot) {
 }
 
 /**
+ * Best-effort restore when no snapshot survived (no state file at all).
+ *
+ * Only patches what a capture is known to have changed: a selection pointing at
+ * one of our loopback presets, and a zero/missing context length. A real
+ * provider selection is left alone — without a snapshot there is no evidence it
+ * was ours to touch. Returns `null` when the account shows no capture damage.
+ * @param {unknown} apiSettings
+ * @param {string[]} [strayIds]
+ * @returns {{selected: string|null, source: string|null, generationSettings: Record<string, unknown>|null}|null}
+ */
+export function janitorOrphanRestorePlan(apiSettings, strayIds = []) {
+    const settings = apiSettings?.settings && typeof apiSettings.settings === 'object' ? apiSettings.settings : {};
+    const strays = new Set((strayIds ?? []).map(String));
+    const selected = settings.selected_proxy_config_id ?? null;
+    const selectedIsStray = selected !== null && strays.has(String(selected));
+    const generation = settings.generation_settings && typeof settings.generation_settings === 'object'
+        ? { ...settings.generation_settings }
+        : {};
+    let generationSettings = null;
+    if (!isNumeric(generation.context_length) || Number(generation.context_length) === 0) {
+        generation.context_length = JANITOR_DEFAULT_CONTEXT_LENGTH;
+        generationSettings = generation;
+    }
+    if (!selectedIsStray && generationSettings === null) return null;
+    return {
+        selected: selectedIsStray ? null : selected,
+        source: selectedIsStray ? 'janitor' : (settings.source ?? null),
+        generationSettings,
+    };
+}
+
+/**
  * Human-readable reason the capture refuses to start.
  *
  * A dirty account means an earlier capture died half-way. Stacking a second

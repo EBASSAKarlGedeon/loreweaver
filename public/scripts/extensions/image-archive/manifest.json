@@ -1,0 +1,13 @@
+{
+    "display_name": "Image Archive",
+    "loading_order": 5,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Loreweaver",
+    "version": "1.0.0",
+    "hooks": {
+        "activate": "init"
+    }
+}

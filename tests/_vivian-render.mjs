@@ -1,0 +1,14 @@
+import { chromium } from 'playwright-core';
+const profile = 'C:/Users/Gedeon/Documents/Coding/Loreweaver/data/_vault-janitor-profile';
+const ctx = await chromium.launchPersistentContext(profile, { headless: true, executablePath: 'C:/Users/Gedeon/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe', viewport: { width: 1440, height: 900 } });
+const page = ctx.pages()[0] || await ctx.newPage();
+await page.goto('https://janitorai.com/scripts/1caf5ee7-653e-40c6-acbb-06a4fdda7f82', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForTimeout(7000);
+console.log('url', page.url());
+console.log('title', await page.title());
+const txt = await page.evaluate(() => document.body.innerText);
+console.log('TEXT:\n' + txt.slice(0, 2200));
+const state = await page.evaluate(() => { const s = window._storeState_ || {}; return { keys: Object.keys(s), script: JSON.stringify(s.script || s.scripts || {}).slice(0, 500) }; });
+console.log('STATE', JSON.stringify(state));
+await page.screenshot({ path: 'C:/Users/Gedeon/Documents/Coding/Loreweaver/data/_vivian-script-page.png' });
+await ctx.close();

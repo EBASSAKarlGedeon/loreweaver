@@ -19,6 +19,8 @@ import { commonEnumProviders } from '../../slash-commands/SlashCommandCommonEnum
 import { t, translate } from '../../i18n.js';
 import { Popup } from '../../popup.js';
 import { deleteMediaFromServer } from '../../chats.js';
+import { archive, fields } from '../../card-images.js';
+import { filterGallery } from './sources.js';
 import { MEDIA_REQUEST_TYPE, VIDEO_EXTENSIONS } from '../../constants.js';
 
 const isVideo = (/** @type {string} */ url) => VIDEO_EXTENSIONS.some(ext => new RegExp(`.${ext}$`, 'i').test(url));
@@ -26,6 +28,12 @@ const extensionName = 'gallery';
 const extensionFolderPath = `scripts/extensions/${extensionName}/`;
 let firstTime = true;
 let deleteModeActive = false;
+let sourceFilter = 'all';
+
+function gallerySources() {
+    const avatar = characters[this_chid]?.avatar;
+    return selected_group ? [] : archive.items?.(avatar) ?? [];
+}
 
 
 // Remove all draggables associated with the gallery
@@ -119,6 +127,7 @@ async function getGalleryItems(url) {
             folder: url,
             sortField: sortObj.field,
             sortOrder: sortObj.order,
+            includeDates: true,
             type: MEDIA_REQUEST_TYPE.IMAGE | MEDIA_REQUEST_TYPE.VIDEO,
         }),
     });
@@ -128,8 +137,10 @@ async function getGalleryItems(url) {
     const data = await response.json();
     const items = [];
 
-    for (const file of data) {
+    for (const entry of data) {
+        const file = entry.file ?? entry;
         const item = {
+            saved: entry.saved ?? 0,
             src: `user/images/${url}/${file}`,
             srct: `user/images/${url}/${file}`,
             title: '', // Optional title for each item
@@ -212,6 +223,8 @@ function getSortOrder() {
  * @returns {Promise<void>} - Promise representing the completion of the gallery initialization.
  */
 async function initGallery(items, url) {
+    const sort = Object.values(SORT).find(entry => entry.value === getSortOrder()) ?? SORT.DATE_ASC;
+    items = filterGallery(items, gallerySources(), sourceFilter, sort);
     // Exposed defaults for future tweaking
     const thumbnailHeight = 150;
     const paginationVisiblePages = 5;
@@ -305,7 +318,8 @@ async function initGallery(items, url) {
  *
  * @returns {Promise<void>} - Promise representing the completion of the gallery display process.
  */
-async function showCharGallery(deleteModeState = false) {
+async function showCharGallery(deleteModeState = false, source = 'all') {
+    sourceFilter = source;
     // Load necessary files if it's the first time calling the function
     if (firstTime) {
         await loadFileToDocument(
@@ -353,7 +367,7 @@ async function uploadFile(file, url) {
         const fileBase64 = await getBase64Async(file);
         const base64Data = fileBase64.split(',')[1];
         const extension = getFileExtension(file);
-        const path = await saveBase64AsFile(base64Data, url, '', extension);
+        const path = await saveBase64AsFile(base64Data, url, 'gallery-upload-' + Date.now(), extension);
 
         toastr.success(t`File uploaded successfully. Saved at: ${path}`);
     } catch (error) {
@@ -405,11 +419,29 @@ async function makeMovable(url) {
         const selectedOption = sortSelect.options[sortSelect.selectedIndex].value;
         setSortOrder(selectedOption);
         closeButton.trigger('click');
-        await showCharGallery();
+        await showCharGallery(false, sourceFilter);
     });
 
     sortSelect.value = getSortOrder();
     controlsContainer.appendChild(sortSelect);
+    if (!selected_group && archive.items) {
+        const filter = document.createElement('select');
+        filter.className = 'gallery-sort-select';
+        filter.setAttribute('aria-label', 'Filter by image source');
+        const sources = {
+            all: 'All images', archived: 'Archived images', greetings: 'Greetings',
+            ...fields, css: 'CSS backgrounds', manual: 'Manual uploads',
+        };
+        for (const [key, label] of Object.entries(sources)) {
+            filter.add(new Option(label, key, false, sourceFilter === key));
+        }
+        filter.add(new Option('Other gallery images', 'regular', false, sourceFilter === 'regular'));
+        filter.addEventListener('change', () => {
+            closeButton.trigger('click');
+            showCharGallery(false, filter.value);
+        });
+        controlsContainer.insertBefore(filter, sortSelect);
+    }
 
     // Create the "Add Image" button
     const addImageButton = document.createElement('div');
@@ -739,7 +771,13 @@ function viewWithDragbox(items) {
                     if (!confirmed) {
                         return;
                     }
-                    deleteGalleryItem(url).then(() => showCharGallery(deleteModeActive));
+                    const path = new URL(url, location.href).pathname;
+                    if (path.startsWith('/api/images/archive/file/')) {
+                        await archive.remove(characters[this_chid]?.avatar, path.split('/').pop());
+                    } else {
+                        await deleteGalleryItem(url);
+                    }
+                    await showCharGallery(deleteModeActive, sourceFilter);
                 });
         } else {
             // ID should just be the last part of the URL, removing the extension
@@ -790,6 +828,7 @@ async function listGalleryCommand(args) {
         }
 
         const items = await getGalleryItems(url);
+        if (!args.char && !args.group) items.push(...gallerySources());
         return JSON.stringify(items.map(it => it.src));
     } catch (err) {
         console.error(err);
@@ -820,6 +859,9 @@ function addGalleryWandButton() {
 // On extension load, ensure the settings are initialized
 export async function init() {
     initSettings();
+    document.addEventListener('loreweaver:archive-added', () => {
+        if (!selected_group && $('#dragGallery').length) showCharGallery(deleteModeActive, sourceFilter);
+    });
     eventSource.on(event_types.CHARACTER_RENAMED, (oldAvatar, newAvatar) => {
         const context = SillyTavern.getContext();
         const galleryFolder = context.extensionSettings.gallery.folders[oldAvatar];

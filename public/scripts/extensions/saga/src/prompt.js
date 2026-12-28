@@ -62,20 +62,27 @@ export function speakerName(message, fallback = 'Narrator') {
     return fallback;
 }
 
-export function transcriptLines(chat, from, to, { perMessage = 1400, total = 18000 } = {}) {
+export function transcriptStats(chat, from, to, { perMessage = 2048, total = 24576 } = {}) {
     const lines = [];
+    let truncated = 0;
     let used = 0;
     for (let index = Math.max(0, from); index <= Math.min(chat.length - 1, to); index += 1) {
         const message = chat[index];
         if (!message || message.is_system) continue;
         const text = safeStr(message.mes ?? message.content);
         if (!text) continue;
-        const line = `[${index}] ${speakerName(message)}: ${truncate(text, perMessage)}`;
-        if (used + line.length > total) break;
-        lines.push(line);
-        used += line.length;
+        // Count message content only so speaker labels never displace a full turn.
+        const content = truncate(text, perMessage);
+        if (used + content.length > total) break;
+        if (text.length > perMessage) truncated++;
+        lines.push(`[${index}] ${speakerName(message)}: ${content}`);
+        used += content.length;
     }
-    return lines.join('\n\n');
+    return { text: lines.join('\n\n'), skipped: to - from + 1 - lines.length, truncated };
+}
+
+export function transcriptLines(chat, from, to, options) {
+    return transcriptStats(chat, from, to, options).text;
 }
 
 export function knownCardLines(cards, { limit = 32, width = 180 } = {}) {

@@ -80,6 +80,7 @@ import {
     readJanitorAccount,
 } from './weavers-vault-janitor-browser.js';
 import { resolveJannyTagIds } from './weavers-vault-janny.js';
+import { expandJanitorPronouns, janitorPronounGender, replaceCharMacro } from './weavers-vault-janitor-separate.js';
 
 /**
  * The capture's page script: a verbatim port of Glaze's `_captureUserScript`.
@@ -430,6 +431,9 @@ async function janitorAccountState(req) {
     try {
         const auth = await janitorAuthHeaders(browser);
         const live = await readJanitorApiSettings(browser, auth.headers);
+        if (live.status !== 200 || !live.json) {
+            return { checked: false, dirty: true, reason: `Could not check the account (HTTP ${live.status}).`, diff: [], strays: [], state };
+        }
         const diff = janitorAccountDiff(state.snapshot, live.json);
         const strays = janitorStrayPresets(live.json);
         return { checked: true, dirty: diff.length > 0 || strays.length > 0, diff, strays, reason: janitorDirtyReason({ diff, strays }), state };
@@ -821,15 +825,21 @@ router.post('/janitor/account/restore', async (req, res) => {
     try {
         const file = janitorStatePath();
         const state = readJanitorAccountState(file);
-        if (!state?.snapshot) {
-            return res.json({ ok: true, restored: true, nothing: true, problems: [], diff: [] });
-        }
+        // No state file does not mean clean: a capture killed between creating
+        // its preset and writing the snapshot leaves a stray preset behind, so
+        // the restore still reads the account and removes every capture preset.
         const browser = janitorBrowserFor(req);
         browser.hold();
         try {
             const auth = await janitorAuthHeaders(browser);
-            const result = await restoreJanitorAccount(browser, state.snapshot, {
-                presetId: state.presetId ?? null,
+            if (!auth.signedIn) {
+                return res.status(401).json({
+                    error: 'Sign in to JanitorAI first — restoring the account runs as your account.',
+                    code: 'janitor_signed_out',
+                });
+            }
+            const result = await restoreJanitorAccount(browser, state?.snapshot ?? null, {
+                presetId: state?.presetId ?? null,
                 authHeaders: auth.headers,
             });
             if (result.restored) writeJanitorAccountState(file, null);
@@ -904,6 +914,9 @@ router.post('/janitor/capture', async (req, res) => {
             // pass needs to name the keys it is testing, so the caller may add its
             // own words here; the cap keeps a stray paste out of the prompt.
             const triggerText = String(req.body?.triggerText ?? '').slice(0, 20_000);
+            // Chosen in the Vault settings drawer; an absent value is "he".
+            const pronouns = janitorPronounGender(req.body?.pronouns);
+            const pronounCounter = { n: 0 };
             const capture = await captureJanitorCard({
                 browser,
                 characterId: id,
@@ -924,7 +937,7 @@ router.post('/janitor/capture', async (req, res) => {
                 });
             }
 
-            const character = janitorCapturedCardCharacter(meta, { capture });
+            const character = janitorCapturedCardCharacter(meta, { capture, pronouns, pronounCounter });
             let imageBuffer = null;
             const avatarUrl = janitorAvatarUrl(meta.avatar);
             if (avatarUrl) {
@@ -957,7 +970,7 @@ router.post('/janitor/capture', async (req, res) => {
                 // plain recovery just wants its counts. `null` is the honest answer
                 // when the capture recovered no lore at all.
                 lorebookText: req.body?.lore === true && typeof capture.lorebookText === 'string'
-                    ? capture.lorebookText
+                    ? expandJanitorPronouns(replaceCharMacro(capture.lorebookText, meta.chat_name), pronouns, pronounCounter)
                     : undefined,
                 // The two numbers that show the capture actually saw a prompt: the
                 // system content of the probe and of the trigger send.
@@ -968,7 +981,11 @@ router.post('/janitor/capture', async (req, res) => {
                     scenarioChars: String(character.data.scenario ?? '').length,
                     exampleChars: String(character.data.mes_example ?? '').length,
                     closedLoreEntries: capture.entryCount,
-                    closedLoreChars: String(capture.lorebookText ?? '').length,
+                    closedLoreChars: String(expandJanitorPronouns(replaceCharMacro(capture.lorebookText ?? '', meta.chat_name), pronouns)).length,
+                    // How many `{{sub}}`/`{{obj}}`/`{{poss}}`/`{{poss_p}}` the
+                    // import expanded (card + lorebook), for the capture sheet.
+                    pronouns,
+                    pronounMacros: pronounCounter.n,
                     probeSystemChars: capture.probeSystemChars,
                     triggerSystemChars: capture.triggerSystemChars,
                     restored: capture.restored,
@@ -1217,7 +1234,11 @@ router.post('/janitor/card', async (req, res) => {
         }
         // Provenance rides inside the PNG (vault_source/vault_url), exactly as the
         // JannyAI path does, so nothing re-stamps the card after import.
-        const character = janitorCardCharacter(meta, { avatarUrl, retrievedAt: new Date().toISOString() });
+        const character = janitorCardCharacter(meta, {
+            avatarUrl,
+            retrievedAt: new Date().toISOString(),
+            pronouns: janitorPronounGender(req.body?.pronouns),
+        });
         const cardBuffer = writeCardChunk(imageBuffer, JSON.stringify(character));
         return res.json({
             ...base,
@@ -1266,6 +1287,10 @@ router.post('/janitor/lorebooks', async (req, res) => {
         ? new Set(req.body.only.map(value => String(value)))
         : null;
     const knownName = String(req.body?.name ?? '').trim();
+    // A public book is imported beside its card, so its entries get the same
+    // JanitorAI pronoun expansion the card fields get.
+    const pronouns = janitorPronounGender(req.body?.pronouns);
+    const expand = text => expandJanitorPronouns(text, pronouns);
 
     try {
         const browser = janitorBrowserFor(req);
@@ -1320,7 +1345,7 @@ router.post('/janitor/lorebooks', async (req, res) => {
                 // ship their source as data (the LLM call is the client's, on the
                 // host's own quiet-prompt path). Neither is sent for a failure.
                 book: classified.kind === 'public'
-                    ? janitorScriptToCharacterBook(classified.entries, { name })
+                    ? janitorScriptToCharacterBook(classified.entries, { name, expand })
                     : null,
                 entries: undefined,
             });

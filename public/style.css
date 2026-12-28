@@ -2627,6 +2627,56 @@ textarea::placeholder {
     padding: 5px 0;
 }
 
+#creator_notes_spoiler img {
+    max-width: 100%;
+    height: auto;
+    cursor: zoom-in;
+}
+
+dialog.creator-notes-viewer {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    overscroll-behavior: contain;
+    cursor: zoom-out;
+}
+
+.creator-notes-viewer[open] {
+    display: grid;
+    place-items: center;
+    grid-template: 100% / 100%;
+}
+
+.creator-notes-viewer::backdrop {
+    background: rgb(0 0 0 / 85%);
+}
+
+.creator-notes-viewer img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+}
+
+.creator-notes-viewer.zoomed img {
+    cursor: grab;
+}
+
+.creator-notes-viewer.dragging {
+    cursor: grabbing;
+}
+
+.creator-notes-viewer.dragging img {
+    cursor: inherit;
+}
+
 #creator_notes_spoiler p:last-child {
     margin-bottom: 0;
 }

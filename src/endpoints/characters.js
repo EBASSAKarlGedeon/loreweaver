@@ -16,7 +16,7 @@ import { AVATAR_WIDTH, AVATAR_HEIGHT, DEFAULT_AVATAR_PATH } from '../constants.j
 import { default as validateAvatarUrlMiddleware, getFileNameValidationFunction, forbiddenRegExp } from '../middleware/validateFileName.js';
 import { deepMerge, humanizedDateTime, tryParse, MemoryLimitedMap, getConfigValue, mutateJsonString, clientRelativePath, getUniqueName, sanitizeSafeCharacterReplacements } from '../util.js';
 import { TavernCardValidator } from '../validator/TavernCardValidator.js';
-import { parse, read, write } from '../character-card-parser.js';
+import { parse, read, write, unsetPrivateFields } from '../character-card-parser.js';
 import { readWorldInfoFile } from './worldinfo.js';
 import { invalidateThumbnail } from './thumbnails.js';
 import { importRisuSprites } from './sprites.js';
@@ -509,15 +509,6 @@ function convertToV2(char, directories) {
     result.create_date = char.create_date;
 
     return result;
-}
-
-/**
- * Removes fields that are not meant to be shared.
- */
-function unsetPrivateFields(char) {
-    _.set(char, 'fav', false);
-    _.set(char, 'data.extensions.fav', false);
-    _.unset(char, 'chat');
 }
 
 function readFromV2(char) {

@@ -498,3 +498,67 @@ look does not change.
 **Check**: with the theme's chat tint transparent, `#chat` shows the blurred background image on a plain
 reload. If it is flat `#585E6A` again, look for a `transform`/`filter`/`will-change` on `html` or on any
 ancestor of `#chat` that would make that ancestor the backdrop root.
+
+## World Info: `/storyRP=0` triggers nothing, but `/storyRP= 0` does
+
+**Symptom**: a lorebook entry keyed `/storyRP= 0` fires when the command is typed with a space after the `=`, but `/storyRP=0` does nothing. Same with `/story=12` vs `/story= 12`. Separately, typing chapter 12 also pulls in chapter 1.
+
+**Cause**: `WorldInfoBuffer.matchKeys()` (`public/scripts/world-info.js:337`) only lowercases (case-insensitive by default) and never normalises whitespace. A key containing a space is multi-token, and multi-token keys are matched with `haystack.includes(key)` — the space is literal, so the no-space form cannot match. The same substring rule makes numbered keys bleed by prefix: `/story= 1` is found inside `/story= 12`, so chapter 12 activates chapter 1 too (likewise `Chapter 1` in `Chapter 12`, `story RP 1` in `story RP 12`).
+
+**Fix**: numeric keys in `The Outpost (NIKKE RPG)` were replaced with regex keys that accept both spellings and stop at a digit boundary: `/\/storyRP\s*=\s*0*12(?![0-9])/i` and `/story\s*RP\s*0*12(?![0-9])/i` (story chapters use `/\/story\s*=\s*0*12(?![0-9])/i` and `/chapter\s*0*12(?![0-9])/i`). `(?![0-9])` is the guard that stops 1 from matching 12. Plain title keys are untouched. A key is only treated as a regex when the whole string is `/pattern/flags` and `parseRegexFromString()` (`public/scripts/world-info.js:2821`) accepts it; then `matchKeys()` returns the regex result directly and the literal rules (case, whole-word, whitespace) are bypassed. Regex keys still need the page to reload the book — see the next entry.
+
+**Check**: typing `/storyRP= 12` and `/storyRP=12` activates only the Hometown RP entry; `/storyRP= 1` no longer drags in 11/12.
+
+## World Info edits do not fire in a tab that was already open
+
+**Symptom**: a lorebook entry that was added or re-keyed by an API call, a file edit or a sync from another device does nothing in a chat tab that is already open — typing its keyword gets no entry, even after switching characters or re-picking the book in the World Info panel. A freshly loaded page works.
+
+**Cause**: the loaded book lives in memory for the lifetime of the page. `loadWorldInfo()` (`public/scripts/world-info.js:2036`) returns `worldInfoCache.get(name)` whenever the name is cached and never re-fetches; the cache entry is dropped only by `deleteWorldInfo()` (line 4250) or by a page reload. The scanner reads those cached entries, so a book changed after the tab loaded it keeps its old contents — and an entry that did not exist yet (e.g. `Story RP: Fall`, uid 612) cannot activate at all, no matter what its keys are.
+
+**Fix**: hard-reload the page after changing a lorebook outside that tab. The keys themselves are fine: in a fresh tab the same file logs `[WI] Entry 612 activated by primary key match /\/storyRP\s*=\s*0{1,2}(?![0-9])/i` for `(OOC: /storyRP=0)` and injects the Fall block at depth 10.
+
+**Check**: in the freshly loaded tab, `(OOC: /storyRP=0)` returns a reply that starts with the entry's `System_Directive` sentence; in the stale tab the same message produces no entry at all, because that copy of the book never contained it.
+
+## A lorebook entry fires, but the model ignores it — check Position
+
+**Symptom**: the World Info log shows `Entry N activated by primary key match …` and the prompt builds, yet the reply never follows the entry. Directive-shaped text ("you must prepend…", a prologue's beats) is what fails; entries that merely describe a character look fine.
+
+**Cause**: `position` picks the container, and the container decides whether the text is an instruction or background (`world-info.js:5093`). The Outpost book had all 614 entries on `@D ⚙️` depth 10 — that splices the text into the chat as a synthetic **message** ten turns back, not into the system prompt. In a short chat the index clamps to the top of the transcript, before the greeting, and an OpenAI-style backend treats a mid-transcript `system` message as context, not as a binding rule. Activation succeeds, so every log looks healthy.
+
+**Fix**: entries that must steer the reply go on `↓Char` (position 1 → `{{wiAfter}}`, inside the story string) or `↑Char` (0 → `{{wiBefore}}`). Reserve `@D` for flavour that should appear near a particular turn; `depth` and `role` are only read for `@D`.
+
+**Check**: `checkWorldInfo` returns the text in `worldInfoAfter` (position 1) instead of `WIDepthEntries`, and the reply opens with the entry's `System_Directive` sentence.
+
+## Refreshing `Loreweaver-data.zip` with `ZipFile.Open(..., 'Update')` killed the archive
+
+**Symptom**: after a script refreshed two entries in the 1.1 GB canonical archive with `ZipArchive` in Update mode, every reader reported the archive as empty (`Entries.Count = 0`) even though the file was still 1,148,142,333 bytes.
+
+**Cause**: `System.IO.Compression.ZipFile::Open($zip,'Update')` rewrites the whole archive in place and only writes the End Of Central Directory record on `Dispose()`. The rewrite here ended without that record — the file was a complete set of local headers followed by a complete central directory missing its final 22 bytes. Nothing was deleted, but with no EOCD every reader sees zero entries.
+
+**Fix**: the data region was intact, so the archive was rebuilt instead of re-created: scan the local file headers (`PK\x03\x04`) from offset 0, collect name/flags/method/time/date/crc/csize/usize/local-offset for each, then append a fresh central directory (`PK\x01\x02` per entry) and a 22-byte EOCD. The two changed entries were re-emitted after the cut point and their new offsets and CRCs written into the central directory. Verified by reopening with `ZipFile::OpenRead` (11,251 entries) and comparing the SHA-256 of both refreshed files against disk.
+
+**Rule**: never use Update mode on the 1.1 GB canonical archive. Do wholesale rewrites the way the repair does — copy the untouched prefix, append the changed entries as new local records, then write the central directory and EOCD last — and keep the previous file until `OpenRead` confirms the entry count.
+
+**Check**: `$z=[System.IO.Compression.ZipFile]::OpenRead('C:/Users/Gedeon/Documents/Coding/Loreweaver-data.zip'); $z.Entries.Count` returns 11,251, and `GetEntry('data/default-user/worlds/ReVardanis.json').Length` equals the size on disk.
+
+### Truncated the canonical archive by cutting at a LOCAL record instead of its central-directory entry
+
+**Symptom**: after a `settings.json` refresh the archive reported 10,751 entries instead of 11,251, and 9,982 files that exist on disk — chats, backups, `ReVardanis.json` — were gone from it.
+
+**Cause**: the append-and-rewrite recipe cuts the old file at "the offset of the first changed entry". The local records are not in central-directory order, so the offset of `data/default-user/settings.json` is not the offset of the tail that has to be preserved. Everything physically after that record was discarded with the prefix.
+
+**Fix**: rebuild from live disk (9,982 files) plus the archive-only survivors (`extras/`, 1,524 files) and verify each record by inflating it and comparing SHA-256 — 11,506 entries, 1,169,287,215 bytes. Archive-only files dropped with the bad cut are unrecoverable by name.
+
+**Rule**: never cut a zip at a guessed record. Rebuild the whole archive from source files; only treat a cut as safe when the entry being replaced is the LAST local record. Verify the entry count, and compare every record's payload against its source, BEFORE swapping the file in — not in the same command.
+
+**Check**: `OpenRead(...).Entries.Count` equals the number of source files, and per-record SHA-256 of inflated payloads matches disk.
+
+## Gemma 4 thinking shows no reasoning block with the FF5 preset
+
+**Symptom**: NanoGPT `google/gemma-4-31b-it:thinking` with "Request model reasoning" enabled returns no reasoning block; the saved message has `extra.reasoning: ""` even though the request log shows `include_reasoning: true`.
+
+**Cause**: two prompts in the active preset "Freaky Frankenstein 5.4 Prose-Only" suppress Gemma 4's native reasoning channel. (1) The user-role prompt entry "⚡️BOLT Chain of Thought 🧠" (identifier `634ecfec-1862-4ce0-821e-e31057acadfa`) tells the model to reason "briefly inside think tags"; with it enabled the model spends only 2 reasoning tokens. (2) Even after BOLT is disabled, the main prompt's `Reasoning: Never draft prose in think tags. Bullet points only. Output immediately.` makes reasoning intermittent — some runs return 0 reasoning, some 900–2600 chars. Rewording it to `Reasoning: bullet points only, then output the response.` yielded reasoning 5/5 runs.
+
+**Fix**: disable "⚡️BOLT Chain of Thought 🧠" in the preset's prompt manager (its own note says it can be turned off to use the model's natural reasoning), change the main prompt wording as above, save the preset, and generate a new reply. The `include_reasoning` forwarding in `src/endpoints/backends/chat-completions.js` is still required; without it NanoGPT never sees the toggle. With Reasoning Effort = Auto, the backend now sends `reasoning: { enabled: true }` instead of an empty `reasoning: {}`.
+
+**Check**: the new reply shows the collapsible reasoning block and `extra.reasoning` is non-empty; NanoGPT `usage.reasoning_tokens` is ~250 rather than 2.

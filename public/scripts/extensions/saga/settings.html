@@ -16,6 +16,68 @@
                 <small class='saga-sethint'>Saga uses a separate request, not the roleplay prompt. Follow Active uses the profile selected in the chat bar; it is not forced to a local model.</small>
             </label>
 
+            <details>
+                <summary>Game Master · Assisted mode</summary>
+                <label class="saga-setrow saga-setrow--check">
+                    <input id="saga-gm-enabled" type="checkbox">
+                    <span>Enable Game Master<small>Applies across chats. Requests can automatically send recent dialogue, world state and Saga memories to the chosen profile. Calls may cost credits.</small></span>
+                </label>
+                <label class="saga-setrow">Activation mode
+                    <select id="saga-gm-mode" class="text_pole">
+                        <option value="silent">Silent · manual and scheduled</option>
+                        <option value="assisted">Assisted · also narrator requests</option>
+                        <option value="automatic">Automatic · also local phrases</option>
+                    </select>
+                </label>
+                <label class="saga-setrow saga-setrow--check">
+                    <input id="saga-gm-progression" type="checkbox">
+                    <span>Detect time skips and progression<small>In Assisted and Automatic, English time jumps and unresolved milestones can request a paid ruling. No classifier call. Start a message with “Skip GM” to bypass.</small></span>
+                </label>
+                <label class="saga-setrow">Automatic mode phrases
+                    <textarea id="saga-gm-triggers" class="text_pole" rows="2" placeholder="One player action phrase per line"></textarea>
+                    <small>Only your phrases trigger this check. Double-quoted dialogue and OOC notes are ignored.</small>
+                </label>
+                <label class="saga-setrow">Game Master profile
+                    <select id="saga-gm-profile" class="text_pole saga-setselect"></select>
+                </label>
+                <label class="saga-setrow">Maximum calls per 10 player turns
+                    <input id="saga-gm-limit" class="text_pole" type="number" min="1" max="10">
+                    <small>Counts attempts across reloads. Unsent narrator requests expire on reload.</small>
+                </label>
+                <label class="saga-setrow">Cooldown in player turns
+                    <input id="saga-gm-cooldown" type="number" min="0" max="10" class="text_pole">
+                    <small>Manual and due requests bypass cooldown, never the call limit.</small>
+                </label>
+                <label class="saga-setrow saga-setrow--check">
+                    <input id="saga-gm-extract" type="checkbox">
+                    <span>Extract world updates with memories<small>Uses the same extraction call. Proposed events require activation.</small></span>
+                </label>
+                <label class="saga-setrow">Narrator protocol · system depth 1
+                    <textarea id="saga-gm-protocol" class="text_pole" rows="8"></textarea>
+                    <small>Keep the final &lt;gm&gt;issue&lt;/gm&gt; format. Up to 20 words and 240 characters.</small>
+                </label>
+                <button id="saga-gm-reset" type="button" class="menu_button">Restore default protocol</button>
+                <p id="saga-gm-status" role="status"></p>
+                <button id="saga-gm-dismiss" type="button" class="menu_button" hidden>Dismiss request</button>
+                <details>
+                    <summary>World state and rulings</summary>
+                    <label class="saga-setrow">Action
+                        <select id="saga-world-kind" class="text_pole">
+                            <option value="manual">Ask GM on next turn</option>
+                            <option value="set">Set fact</option>
+                            <option value="after">After N player turns</option>
+                            <option value="phrase">When a phrase appears</option>
+                            <option value="fact">When a fact matches (key=value or count&gt;=3)</option>
+                            <option value="clock">At story time (Day 1 19:00 or YYYY-MM-DD HH:mm)</option>
+                        </select>
+                    </label>
+                    <input id="saga-world-value" class="text_pole" placeholder="Condition value or key=value" aria-label="Condition value or key=value">
+                    <textarea id="saga-world-issue" rows="3" class="text_pole" placeholder="Event or question" aria-label="Event or question" maxlength="300"></textarea>
+                    <label class="saga-setrow saga-setrow--check"><input type="checkbox" id="saga-world-consult"><span>Request a paid ruling when due<small>Otherwise inject the event locally once.</small></span></label>
+                    <button type="button" class="menu_button" id="saga-world-add">Apply</button>
+                    <div id="saga-world-list"></div>
+                </details>
+            </details>
             <div class='saga-setgrid'>
                 <label class='saga-setrow' for='saga-set-auto-every'><span class='saga-setlabel'>Extract every</span><input type='number' id='saga-set-auto-every' min='2' max='30' step='1' class='text_pole'><small>messages</small></label>
                 <label class='saga-setrow' for='saga-set-arc-every'><span class='saga-setlabel'>Chapter every</span><input type='number' id='saga-set-arc-every' min='4' max='80' step='1' class='text_pole'><small>messages</small></label>
@@ -69,6 +131,7 @@
             </div>
             <input type='file' id='saga-set-file' accept='application/json,.json' hidden>
             <small id='saga-set-status' class='saga-setstatus'>Ready.</small>
+            <details id="saga-scan-report" hidden><summary>Scan report</summary><pre style="white-space:pre-wrap;overflow:auto;max-height:16rem"></pre></details>
             <small class='saga-setnote'>Saga stores chat records in chat metadata and cross-chat records in this browser. Export before moving to another device.</small>
         </div>
     </div>

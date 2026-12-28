@@ -180,7 +180,7 @@ describe('the client wires those decisions', () => {
         const importJanitor = optionsSheet.slice(optionsSheet.indexOf('const importJanitorCharacter'));
         expect(importJanitor).toContain('captureJanitorLore(item, onPhase)');
         expect(importJanitor).toContain('payload.lorebookText');
-        expect(clientJs).toContain("body: JSON.stringify({ id: item.fullPath, lore: true })");
+        expect(clientJs).toContain("body: JSON.stringify({ id: item.fullPath, lore: true, pronouns: janitorPronouns() })");
         // And the server only returns the text when it is asked for — and only
         // then accepts a public definition, which can still own a closed book.
         expect(serverJs).toContain('const loreOnly = req.body?.lore === true;');

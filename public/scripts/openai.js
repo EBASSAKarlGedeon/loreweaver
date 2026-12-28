@@ -4299,7 +4299,6 @@ function loadOpenAISettings(data, settings) {
 
     $('#openrouter_providers_chat').trigger('change');
     $('#openrouter_quantizations_chat').trigger('change');
-    $('#nanogpt_provider').trigger('change');
     $('#chat_completion_source').trigger('change');
 }
 
@@ -4947,7 +4946,6 @@ function onSettingsPresetChange() {
             $('#chat_completion_source').trigger('change');
             $('#openrouter_providers_chat').trigger('change');
             $('#openrouter_quantizations_chat').trigger('change');
-            $('#nanogpt_provider').trigger('change');
         }
 
         $('#openai_logit_bias_preset').trigger('change');
@@ -5475,7 +5473,7 @@ async function onModelChange() {
 
         console.log('NanoGPT model changed to', value);
         oai_settings.nanogpt_model = value;
-        syncNanoGptProvidersForModel(value, '#nanogpt_provider');
+        syncNanoGptProvidersForModel(value, '#nanogpt_provider', oai_settings.nanogpt_provider);
     }
 
     if ($(this).is('#model_deepseek_select')) {

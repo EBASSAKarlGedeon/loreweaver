@@ -6,6 +6,7 @@ import {
     janitorDirtyReason,
     janitorDummyPreset,
     janitorIsOwnPreset,
+    janitorOrphanRestorePlan,
     janitorRestorePlan,
     janitorStrayPresets,
 } from '../../src/endpoints/weavers-vault-janitor-account.js';
@@ -172,6 +173,36 @@ describe('a fresh account that never configured API settings', () => {
             proxy_configs: [],
             settings: { selected_proxy_config_id: null, source: 'janitor', generation_settings: { context_length: 4096 } },
         })).toEqual([]);
+    });
+});
+
+describe('janitorOrphanRestorePlan (no snapshot survived)', () => {
+    test('clears a selection pointing at our loopback preset and fixes a zero context', () => {
+        const payload = apiSettings({
+            selected: 'stray',
+            source: 'proxy',
+            contextLength: 0,
+            presets: [
+                { id: 'real', api_url: 'https://openrouter.ai/api/v1/chat/completions' },
+                { id: 'stray', api_url: 'http://127.0.0.1:8123/v1/chat/completions' },
+            ],
+        });
+        const plan = janitorOrphanRestorePlan(payload, ['stray']);
+        expect(plan.selected).toBeNull();
+        expect(plan.source).toBe('janitor');
+        expect(plan.generationSettings.context_length).toBe(JANITOR_DEFAULT_CONTEXT_LENGTH);
+    });
+
+    test('keeps a real provider selection and still fixes a zero context', () => {
+        const payload = apiSettings({ selected: 'preset-real', source: 'proxy', contextLength: 0 });
+        const plan = janitorOrphanRestorePlan(payload, ['stray']);
+        expect(plan.selected).toBe('preset-real');
+        expect(plan.source).toBe('proxy');
+        expect(plan.generationSettings.context_length).toBe(JANITOR_DEFAULT_CONTEXT_LENGTH);
+    });
+
+    test('returns null when there is nothing a capture damaged', () => {
+        expect(janitorOrphanRestorePlan(apiSettings(), [])).toBeNull();
     });
 });
 

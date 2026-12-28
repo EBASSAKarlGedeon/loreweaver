@@ -1,5 +1,6 @@
 // Move chat functions here from script.js (eventually)
 
+import { substituteArchivedImages } from './card-images.js';
 import { Popper, css, DOMPurify } from '../lib.js';
 import {
     addCopyToCodeBlocks,
@@ -679,9 +680,10 @@ class StylesPreference {
  * Formats creator notes in the message text.
  * @param {string} text Raw Markdown text
  * @param {string} avatarId Avatar ID
+ * @param {boolean} [preview] Render outside the active chat without chat macros or card styles.
  * @returns {string} Formatted HTML text
  */
-export function formatCreatorNotes(text, avatarId) {
+export function formatCreatorNotes(text, avatarId, preview = false) {
     const preference = new StylesPreference(avatarId);
     const sanitizeStyles = !preference.get();
     const decodeStyleParam = { prefix: sanitizeStyles ? '#creator_notes_spoiler ' : '' };
@@ -691,10 +693,13 @@ export function formatCreatorNotes(text, avatarId) {
         RETURN_DOM_FRAGMENT: false,
         RETURN_TRUSTED_TYPE: false,
         MESSAGE_SANITIZE: true,
-        ADD_TAGS: ['custom-style'],
+        MEDIA_AVATAR: avatarId,
+        ...(preview ? { FORBID_TAGS: ['style', 'custom-style', 'form'] } : { ADD_TAGS: ['custom-style'] }),
     };
 
-    let html = converter.makeHtml(substituteParams(text));
+    let html = converter.makeHtml(preview ? text : substituteParams(text));
+    html = substituteArchivedImages(html, avatarId);
+    if (preview) return DOMPurify.sanitize(html, config);
     html = encodeStyleTags(html);
     html = DOMPurify.sanitize(html, config);
     html = decodeStyleTags(html, decodeStyleParam);
@@ -849,8 +854,7 @@ export function getCurrentEntityId() {
     return characters[this_chid]?.avatar ?? null;
 }
 
-export function isExternalMediaAllowed() {
-    const entityId = getCurrentEntityId();
+export function isExternalMediaAllowed(entityId = getCurrentEntityId()) {
     if (!entityId) {
         return !power_user.forbid_external_media;
     }
@@ -1971,7 +1975,7 @@ export function addDOMPurifyHooks() {
             }
         }
 
-        const isMediaAllowed = isExternalMediaAllowed();
+        const isMediaAllowed = isExternalMediaAllowed(config.MEDIA_AVATAR);
         if (isMediaAllowed) {
             return;
         }
@@ -2322,6 +2326,98 @@ export function initChatUtilities() {
         power_user.external_media_forbidden_overrides = power_user.external_media_forbidden_overrides.filter((v) => v !== entityId);
         saveSettingsDebounced();
         reloadCurrentChat();
+    });
+
+    function openCreatorNotesFullscreen(src, alt) {
+        const viewer = document.createElement('dialog');
+        viewer.className = 'creator-notes-viewer';
+        viewer.setAttribute('aria-label', alt || t`Full-size image`);
+        const image = new Image();
+        image.alt = alt;
+        image.src = src;
+        image.draggable = false;
+        viewer.append(image);
+
+        let scale = 1;
+        let x = 0;
+        let y = 0;
+        let drag = null;
+        let moved = false;
+
+        function render() {
+            const limitX = Math.max(0, (image.offsetWidth * scale - viewer.clientWidth) / 2);
+            const limitY = Math.max(0, (image.offsetHeight * scale - viewer.clientHeight) / 2);
+            x = Math.max(-limitX, Math.min(limitX, x));
+            y = Math.max(-limitY, Math.min(limitY, y));
+            image.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+            viewer.classList.toggle('zoomed', scale > 1);
+        }
+
+        viewer.addEventListener('wheel', event => {
+            event.preventDefault();
+            const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewer.clientHeight : 1);
+            const next = Math.max(1, Math.min(16, scale * Math.exp(-delta * 0.002)));
+            const bounds = viewer.getBoundingClientRect();
+            // Keep the pixel under the pointer in place while scaling around the image center.
+            x += (event.clientX - bounds.left - bounds.width / 2 - x) * (1 - next / scale);
+            y += (event.clientY - bounds.top - bounds.height / 2 - y) * (1 - next / scale);
+            scale = next;
+            render();
+        }, { passive: false });
+
+        viewer.addEventListener('pointerdown', event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            moved = false;
+            if (scale === 1 || event.target !== image) return;
+            drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x, y };
+            viewer.setPointerCapture(event.pointerId);
+            viewer.classList.add('dragging');
+        });
+        viewer.addEventListener('pointermove', event => {
+            if (drag?.id !== event.pointerId) return;
+            const dx = event.clientX - drag.startX;
+            const dy = event.clientY - drag.startY;
+            if (!moved && Math.hypot(dx, dy) < 4) return;
+            moved = true;
+            x = drag.x + dx;
+            y = drag.y + dy;
+            render();
+        });
+        viewer.addEventListener('lostpointercapture', () => {
+            drag = null;
+            viewer.classList.remove('dragging');
+        });
+        viewer.addEventListener('click', () => {
+            if (!moved) viewer.close();
+        });
+        const resize = new ResizeObserver(render);
+        resize.observe(viewer);
+        viewer.addEventListener('close', () => {
+            resize.disconnect();
+            viewer.remove();
+        });
+        document.body.append(viewer);
+        viewer.showModal();
+    }
+
+    $('#creator_notes_spoiler').on('click', 'img', function (e) {
+        if (!this.naturalWidth || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+            return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        const src = this.currentSrc || this.src;
+        const alt = this.alt;
+        const fallback = () => openCreatorNotesFullscreen(src, alt);
+        // Extensions can claim the click and fall back if opening fails asynchronously.
+        const request = new CustomEvent('loreweaver:creator-notes-image', {
+            cancelable: true,
+            detail: { src, fallback },
+        });
+        if (document.dispatchEvent(request)) {
+            fallback();
+        }
     });
 
     $('#creators_note_styles_button').on('click', function (e) {

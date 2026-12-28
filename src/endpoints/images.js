@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Buffer } from 'node:buffer';
 
 import express from 'express';
+import { router as archiveRouter } from './image-archive.js';
 import sanitize from 'sanitize-filename';
 
 import { clientRelativePath, removeFileExtension, getImages, isPathUnderParent } from '../util.js';
@@ -24,6 +25,7 @@ function ensureDirectoryExistence(filePath) {
 }
 
 export const router = express.Router();
+router.use('/archive', archiveRouter);
 
 /**
  * Endpoint to handle image uploads.
@@ -104,6 +106,9 @@ router.post('/list{/:folder}', (request, response) => {
         const images = getImages(directoryPath, sort, type);
         if (order === 'desc') {
             images.reverse();
+        }
+        if (request.body.includeDates === true) {
+            return response.send(images.map(file => ({ file, saved: fs.statSync(path.join(directoryPath, file)).mtimeMs })));
         }
         return response.send(images);
     } catch (error) {

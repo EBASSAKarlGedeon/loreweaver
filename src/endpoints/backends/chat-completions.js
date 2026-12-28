@@ -2382,6 +2382,8 @@ router.post('/generate', async function (request, response) {
             apiKey = readSecret(request.user.directories, SECRET_KEYS.NANOGPT, request.body.secret_id);
             headers = {};
             bodyParams = {};
+            // Forward the UI's "Request model reasoning" toggle.
+            bodyParams['include_reasoning'] = Boolean(request.body.include_reasoning);
             if (request.body.nanogpt_provider) {
                 headers['X-Provider'] = request.body.nanogpt_provider;
             }
@@ -2401,9 +2403,11 @@ router.post('/generate', async function (request, response) {
             if (request.body.repetition_penalty !== undefined) {
                 bodyParams['repetition_penalty'] = request.body.repetition_penalty;
             }
-            if (request.body.reasoning_effort) {
-                const effort = NANOGPT_REASONING_EFFORT_MAP[request.body.reasoning_effort];
+            const effort = NANOGPT_REASONING_EFFORT_MAP[request.body.reasoning_effort];
+            if (effort) {
                 bodyParams['reasoning'] = { effort: effort };
+            } else if (request.body.include_reasoning) {
+                bodyParams['reasoning'] = { enabled: true };
             }
 
             const isClaude = /(?:^|\/)claude[-_]/.test(request.body.model);

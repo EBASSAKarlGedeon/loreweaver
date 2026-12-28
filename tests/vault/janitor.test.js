@@ -341,6 +341,15 @@ describe('janitorCardFields', () => {
         expect(fields.tags).toEqual(['👩\u200d🦰 Female', 'attackontitan']);
     });
 
+    test('persona pronoun macros expand on import, by the chosen gender', () => {
+        const meta = { ...closedCard(), personality: '{{sub}} hugs {{obj}} and takes {{poss}} hand.' };
+        expect(janitorCardFields(meta).description).toBe('He hugs him and takes his hand.');
+        expect(janitorCardFields(meta, { pronouns: 'she' }).description).toBe('She hugs her and takes her hand.');
+        const counter = { n: 0 };
+        janitorCardFields(meta, { pronounCounter: counter });
+        expect(counter.n).toBe(3);
+    });
+
     test('missing metadata produces empty strings, not undefined', () => {
         const fields = janitorCardFields(null);
         for (const key of ['name', 'description', 'personality', 'scenario', 'first_mes', 'mes_example', 'creator_notes', 'creator', 'creatorId']) {

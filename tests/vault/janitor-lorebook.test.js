@@ -262,6 +262,16 @@ describe('janitorScriptToCharacterBook', () => {
         expect(entry.extensions.display_index).toBe(0);
     });
 
+    test('an expand callback transforms every entry body', () => {
+        const book = janitorScriptToCharacterBook(
+            [{ content: '{{sub}} is {{poss}} friend.', key: ['a'] }],
+            { expand: text => text.replace('{{sub}}', 'she').replace('{{poss}}', 'her') },
+        );
+        expect(book.entries[0].content).toBe('she is her friend.');
+        // No callback: the content is untouched.
+        expect(janitorScriptToCharacterBook([{ content: '{{sub}}.' }]).entries[0].content).toBe('{{sub}}.');
+    });
+
     test('assigns numeric ids by index — the UUID would break World Info uids', () => {
         const many = [
             { content: 'a', key: ['x'] },

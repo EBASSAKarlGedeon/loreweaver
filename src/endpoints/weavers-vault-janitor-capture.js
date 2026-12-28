@@ -37,6 +37,7 @@ import {
     janitorAccountSnapshot,
     janitorDirtyReason,
     janitorDummyPreset,
+    janitorOrphanRestorePlan,
     janitorRestorePlan,
     janitorStrayPresets,
 } from './weavers-vault-janitor-account.js';
@@ -47,7 +48,9 @@ import {
     extractExample,
     extractFirstMessage,
     extractScenario,
+    expandJanitorPronouns,
     mergeLorebookTexts,
+    replaceCharMacro,
     restoreMacros,
     separate,
     splitEntries,
@@ -290,63 +293,92 @@ async function deletePreset(browser, authHeaders, presetId, { logger = console }
  */
 export async function restoreJanitorAccount(browser, snapshot, { presetId = null, authHeaders, logger = console }) {
     const problems = [];
-    const plan = janitorRestorePlan(snapshot);
 
+    // Read the account first: a kill between creating the preset and persisting
+    // the state file leaves a preset no state file names. Every loopback preset
+    // on the account is a capture preset, so all of them are deleted — not only
+    // the one named by `presetId`.
+    let live = null;
     try {
-        const selection = await apiCall(browser, {
-            method: 'PATCH',
-            url: `${JANITOR_API}/api-settings`,
-            body: { selected_proxy_config_id: plan.selected },
-            authHeaders,
-        });
-        if (selection.status >= 400) problems.push(`selected_proxy_config_id (HTTP ${selection.status})`);
+        const before = await readApiSettings(browser, authHeaders);
+        if (before.status === 200 && before.json) live = before.json;
+        else problems.push(`read settings (HTTP ${before.status})`);
     } catch (error) {
-        problems.push(`selected_proxy_config_id (${error.message})`);
+        problems.push(`read settings (${error.message})`);
     }
 
-    try {
-        const source = await apiCall(browser, {
-            method: 'PATCH',
-            url: `${JANITOR_API}/api-settings`,
-            body: { source: plan.source },
-            authHeaders,
-        });
-        if (source.status >= 400) problems.push(`source (HTTP ${source.status})`);
-    } catch (error) {
-        problems.push(`source (${error.message})`);
-    }
+    const strayIds = new Set(janitorStrayPresets(live).map(item => item.id));
+    if (presetId) strayIds.add(String(presetId));
 
-    if (plan.generationSettings) {
+    const plan = snapshot
+        ? janitorRestorePlan(snapshot)
+        : (live ? janitorOrphanRestorePlan(live, [...strayIds]) : null);
+
+    if (plan) {
         try {
-            const generation = await apiCall(browser, {
+            const selection = await apiCall(browser, {
                 method: 'PATCH',
                 url: `${JANITOR_API}/api-settings`,
-                body: { generation_settings: plan.generationSettings },
+                body: { selected_proxy_config_id: plan.selected },
                 authHeaders,
             });
-            if (generation.status >= 400) problems.push(`generation_settings (HTTP ${generation.status})`);
+            if (selection.status >= 400) problems.push(`selected_proxy_config_id (HTTP ${selection.status})`);
         } catch (error) {
-            problems.push(`generation_settings (${error.message})`);
+            problems.push(`selected_proxy_config_id (${error.message})`);
+        }
+
+        if (plan.source !== null && plan.source !== undefined) {
+            try {
+                const source = await apiCall(browser, {
+                    method: 'PATCH',
+                    url: `${JANITOR_API}/api-settings`,
+                    body: { source: plan.source },
+                    authHeaders,
+                });
+                if (source.status >= 400) problems.push(`source (HTTP ${source.status})`);
+            } catch (error) {
+                problems.push(`source (${error.message})`);
+            }
+        }
+
+        if (plan.generationSettings) {
+            try {
+                const generation = await apiCall(browser, {
+                    method: 'PATCH',
+                    url: `${JANITOR_API}/api-settings`,
+                    body: { generation_settings: plan.generationSettings },
+                    authHeaders,
+                });
+                if (generation.status >= 400) problems.push(`generation_settings (HTTP ${generation.status})`);
+            } catch (error) {
+                problems.push(`generation_settings (${error.message})`);
+            }
         }
     }
 
-    // The preset itself goes last: deleting it while it is still selected would
-    // leave the account pointing at nothing.
-    if (presetId) {
+    // The presets themselves go last: deleting one while it is still selected
+    // would leave the account pointing at nothing.
+    for (const id of strayIds) {
         try {
-            if (!(await deletePreset(browser, authHeaders, presetId))) problems.push(`delete preset ${presetId}`);
+            if (!(await deletePreset(browser, authHeaders, id))) problems.push(`delete preset ${id}`);
         } catch (error) {
             problems.push(`delete preset (${error.message})`);
         }
     }
 
-    // Verify rather than assume: the whole point of this module.
+    // Verify rather than assume: the whole point of this module. A failed read
+    // is a problem in its own right — treating its empty body as live settings
+    // reported a phantom diff of nulls and never let the account read clean.
     let diff = [];
     try {
-        const live = await readApiSettings(browser, authHeaders);
-        diff = janitorAccountDiff(snapshot, live.json);
-        const strays = presetId ? [] : janitorStrayPresets(live.json);
-        if (strays.length) problems.push(`${strays.length} leftover capture preset(s)`);
+        const after = await readApiSettings(browser, authHeaders);
+        if (after.status !== 200 || !after.json) {
+            problems.push(`verify (HTTP ${after.status})`);
+        } else {
+            diff = janitorAccountDiff(snapshot, after.json);
+            const strays = janitorStrayPresets(after.json);
+            if (strays.length) problems.push(`${strays.length} leftover capture preset(s)`);
+        }
     } catch (error) {
         problems.push(`verify (${error.message})`);
     }
@@ -996,27 +1028,39 @@ async function waitForComposer(browser, { composerMs = CAPTURE_TIMINGS.composerM
  * Card fields for a captured card, shaped like the public-card path so the import
  * is identical whichever way the text arrived.
  * @param {Record<string, any>} meta detail payload
- * @param {{capture: object, retrievedAt?: string}} options
+ * @param {{capture: object, retrievedAt?: string, pronouns?: 'he'|'she', pronounCounter?: {n: number}|null}} options
  */
-export function janitorCapturedCardCharacter(meta, { capture, retrievedAt = new Date().toISOString() }) {
+export function janitorCapturedCardCharacter(meta, {
+    capture,
+    retrievedAt = new Date().toISOString(),
+    pronouns = 'he',
+    pronounCounter = null,
+}) {
     const id = String(meta?.id ?? capture?.characterId ?? '').trim();
     const tags = [
         ...(Array.isArray(meta?.tags) ? meta.tags.map(tag => (typeof tag === 'string' ? tag : tag?.name ?? tag?.slug ?? '')) : []),
         ...(Array.isArray(meta?.custom_tags) ? meta.custom_tags.filter(tag => typeof tag === 'string') : []),
     ].map(tag => String(tag).trim()).filter(Boolean);
+    // `{{char}}` becomes the short chat name ("Nao"), not the macro: a stored
+    // card expands the macro to its whole `name` subtitle in SillyTavern,
+    // which reads wrong everywhere the macro is embedded mid-word.
+    const chatName = String(meta?.chat_name ?? '').trim();
+    // JanitorAI's persona pronouns (`{{sub}}`/`{{obj}}`/`{{poss}}`/`{{poss_p}}`)
+    // are literals outside the site; expand them per the chosen gender.
+    const named = text => expandJanitorPronouns(replaceCharMacro(text, chatName), pronouns, pronounCounter);
     return {
         spec: 'chara_card_v2',
         spec_version: '2.0',
         data: {
             name: String(meta?.name ?? capture?.name ?? 'Unknown'),
-            description: tidy(capture.card),
+            description: named(tidy(capture.card)),
             // Empty by design: the body already carries it (Glaze emits '' too).
             personality: '',
-            scenario: tidy(capture.scenario || String(meta?.scenario ?? '')),
-            first_mes: capture.firstMes,
-            mes_example: tidy(capture.example || String(meta?.example_dialogs ?? meta?.mes_example ?? '')),
+            scenario: named(tidy(capture.scenario || String(meta?.scenario ?? ''))),
+            first_mes: named(capture.firstMes),
+            mes_example: named(tidy(capture.example || String(meta?.example_dialogs ?? meta?.mes_example ?? ''))),
             // Same converter as the public path: the bio keeps its formatting.
-            creator_notes: janitorBioToNotes(String(meta?.description ?? ''), String(meta?.creator_name ?? meta?.creator ?? '')),
+            creator_notes: named(janitorBioToNotes(String(meta?.description ?? ''), String(meta?.creator_name ?? meta?.creator ?? ''))),
             creator: String(meta?.creator_name ?? meta?.creator ?? ''),
             creatorId: String(meta?.creator_id ?? ''),
             system_prompt: '',
@@ -1024,7 +1068,7 @@ export function janitorCapturedCardCharacter(meta, { capture, retrievedAt = new 
             character_book: null,
             character_version: '',
             tags: [...new Set(tags)],
-            alternate_greetings: capture.alternateGreetings ?? [],
+            alternate_greetings: (capture.alternateGreetings ?? []).map(named),
             extensions: {
                 vault_source: 'janitor',
                 vault_full_path: id,

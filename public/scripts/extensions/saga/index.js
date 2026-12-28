@@ -1,3 +1,7 @@
+import { transcriptStats } from './src/prompt.js';
+import { createAssistant, DEFAULT_PROTOCOL, hideSignal } from './src/assisted.js';
+import { addCondition, invalidateWorld, setFacts, turnOf, worldState } from './src/world.js';
+import { changeWorld, renderWorld } from './src/ui/world.js';
 // Saga — story memory for SillyTavern / Loreweaver.
 // Browser-only: chat metadata for the current story, localStorage for
 // explicitly promoted cross-chat records. No server endpoint is required.
@@ -30,6 +34,75 @@ let scanStop = false;
 let autoTimer = null;
 let autoChain = 0;
 let abortController = null;
+let gm = createAssistant();
+let gmController;
+let gmStatus = '';
+
+function gmReady() {
+    return settings.enabled && settings.assisted && settings.gmProfile && profiles().some(p => p.id === settings.gmProfile);
+}
+
+function clearGmPrompts() {
+    const c = ctx();
+    c.setExtensionPrompt?.('saga-protocol', '', 1, 1, false);
+    c.setExtensionPrompt?.('saga-ruling', '', 1, 0, false);
+}
+
+function resetGm() {
+    gmController?.abort();
+    const c = ctx();
+    const world = worldState(c.chatMetadata?.sagaGM);
+    gm = createAssistant(world, () => {
+        const current = ctx();
+        if (gm.world !== world || current.chat !== c.chat || !current.chatMetadata) return;
+        current.chatMetadata.sagaGM = world;
+        current.saveMetadataDebounced?.();
+    });
+    gmStatus = '';
+    clearGmPrompts();
+}
+
+async function beforeGeneration(_chat, _size, _abort, type = 'normal') {
+    clearGmPrompts();
+    if (!gmReady() || !['normal', 'regenerate', 'swipe', 'continue'].includes(type)) return;
+    const c = ctx();
+    const chat = c.chat;
+    updatePrompt();
+    if (settings.gmMode !== 'silent') {
+        const protocol = settings.gmProtocol || DEFAULT_PROTOCOL;
+        c.setExtensionPrompt('saga-protocol', protocol + '\nLeave uncertain player actions unresolved when adjudication is required.', 1, 1, false);
+    }
+    if (type === 'continue') return;
+    gmStatus = '';
+    const controller = new AbortController();
+    gmController = controller;
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+        const ruling = await gm.resolve(chat, injection.text, messages => {
+            gmStatus = 'Requesting a ruling…';
+            renderSettings();
+            return transport(settings.gmProfile, messages, 900, { signal: controller.signal });
+        }, settings.gmLimit, {
+            signal: controller.signal, cooldown: settings.gmCooldown,
+            triggers: settings.gmMode === 'automatic' ? settings.gmTriggers : '',
+            progression: settings.gmMode !== 'silent' && settings.gmProgression,
+        });
+        if (controller.signal.aborted || ctx().chat !== chat || !gmReady()) return;
+        if (ruling) {
+            c.setExtensionPrompt('saga-ruling', 'Game Master ruling for this turn:\n' + ruling, 1, 0, false);
+        }
+        gmStatus = gm.status();
+    } catch (error) {
+        if (ctx().chat === chat && gmController === controller) {
+            gmStatus = 'Continuing without a ruling. ' + truncate(errorText(error), 160);
+            globalThis.toastr?.warning?.(escapeHtml(gmStatus), 'Saga');
+        }
+    } finally {
+        clearTimeout(timer);
+        if (gmController === controller) gmController = null;
+        renderSettings();
+    }
+}
 const view = {
     open: false,
     tab: 'memories',
@@ -119,6 +192,7 @@ function loadChat() {
     view.query = '';
     view.kind = 'all';
     view.filter = 'all';
+    view.scanReport = [];
     view.status = '';
     updatePrompt();
     renderSettings();
@@ -174,7 +248,7 @@ function pendingCount() {
     return Math.max(0, end - Math.max(-1, state.lastExtractedIndex));
 }
 
-async function processWindow(win) {
+async function processWindow(win, deferChapter = false) {
     const c = ctx();
     const id = profileId();
     if (!id) throw new Error('No supported connection profile. Choose one in Saga settings.');
@@ -191,9 +265,16 @@ async function processWindow(win) {
     });
     if (ctx().chat !== chatRef) return { switched: true, added: 0, warnings: [] };
     state = result.state;
+    if (result.worldUpdates && settings.assisted && settings.gmExtract) {
+        setFacts(gm.world, result.worldUpdates.facts, win.to);
+        for (const candidate of result.worldUpdates.conditions) {
+            if (addCondition(gm.world, candidate, turnOf(c.chat), win.to)) gm.world.conditions.at(-1).pending = true;
+        }
+        gm.save();
+    }
     saveState();
     let arcError = '';
-    const arcWin = arcWindow(state, c, settings);
+    const arcWin = !deferChapter && arcWindow(state, c, settings);
     if (arcWin) {
         try {
             const arcResult = await runArc({
@@ -220,7 +301,7 @@ async function processWindow(win) {
     renderOverlay();
     return {
         switched: false,
-        added: result.added?.length || 0,
+        added: result.cards?.length || 0,
         merged: result.merged?.length || 0,
         droppedKinds: result.droppedKinds || [],
         warnings: result.warnings || [],
@@ -304,27 +385,62 @@ async function scanAll() {
     view.status = 'Scanning the chat…';
     renderOverlay();
     renderSettings();
+    const report = view.scanReport = [];
     let batches = 0;
+    let activity = '';
+    let limited = false;
+    const tail = Math.min(chatRef.length, settings.recentTurns);
+    report.push(`Excluded ${tail} recent messages.`);
     try {
         while (!scanStop && ctx().chat === chatRef) {
-            const win = nextWindow(ctx(), state, settings);
+            // Retry a pending chapter before reading more, even if extraction is complete.
+            const arc = arcWindow(state, c, settings);
+            const win = arc || nextWindow(c, state, settings);
             if (!win) break;
-            view.status = `Scanning: message ${win.from + 1} to ${win.to + 1}…`;
+            if (!arc && batches >= 200) {
+                limited = true;
+                break;
+            }
+            activity = `${arc ? 'Chapter' : 'Messages'} ${win.from + 1}–${win.to + 1}`;
+            view.status = activity;
             renderOverlay();
-            await processWindow(win);
-            batches += 1;
-            if (batches >= 200) break;
+            renderSettings();
+            if (arc) {
+                const id = profileId();
+                if (!id) throw new Error('Choose a connection profile in Saga settings.');
+                const result = await runArc({
+                    transport, profileId: id, context: c, state, ...arc,
+                    signal: abortController.signal, disabledKinds: settings.disabledKinds,
+                });
+                if (ctx().chat !== chatRef) return;
+                state = { ...result.state, lastError: '' };
+                saveState();
+                updatePrompt();
+                report.push(`${activity} saved.`);
+            } else {
+                const { skipped, truncated } = transcriptStats(chatRef, win.from, win.to);
+                activity += ` (${skipped} skipped, ${truncated} truncated)`;
+                const result = await processWindow(win, true);
+                if (result.switched) return;
+                batches++;
+                report.push(`${activity} · ${result.added} new, ${result.merged} merged`);
+                for (const warning of result.warnings) report.push(`Warning: ${warning}`);
+                if (result.droppedKinds.length) report.push(`Disabled types: ${result.droppedKinds.join(', ')}`);
+            }
             await new Promise(resolve => setTimeout(resolve, 120));
         }
-        view.status = scanStop ? `Stopped after ${batches} batch${batches === 1 ? '' : 'es'}.` : `Scanned ${batches} batch${batches === 1 ? '' : 'es'}.`;
+        if (ctx().chat !== chatRef) return;
+        view.status = `${scanStop || limited ? 'Stopped after' : 'Scanned'} ${batches} batches.${limited ? ' Batch limit reached.' : ''}`;
     } catch (error) {
+        if (ctx().chat !== chatRef) return;
         if (error?.name === 'AbortError' || abortController?.signal.aborted) {
-            view.status = `Stopped after ${batches} batch${batches === 1 ? '' : 'es'}.`;
+            view.status = `Stopped after ${batches} batches.`;
         } else {
-            state.lastError = errorText(error);
+            state.lastError = `${activity} failed: ${errorText(error)}`;
             saveState();
-            view.status = `Scan failed: ${truncate(state.lastError, 160)}`;
+            view.status = truncate(state.lastError, 160);
         }
+        report.push(view.status);
     } finally {
         runBusy = false;
         view.busy = false;
@@ -353,6 +469,7 @@ function exportState() {
         chat: safeStr(c.chatId) || 'chat',
         owner,
         state,
+        world: gm.world,
         vault: settings.crossChat && owner ? loadVault(c, owner.scope) : null,
     };
     const name = (safeStr(c.chatId) || 'saga').replace(/[^a-z0-9._-]+/gi, '-').slice(0, 60);
@@ -362,7 +479,17 @@ function exportState() {
 
 function importData(parsed) {
     const incoming = normalizeState(parsed?.state || parsed);
-    if (!incoming.cards.length && !incoming.arcs.length) throw new Error('The file has no Saga memories.');
+    const restored = worldState(parsed?.world);
+    if (!incoming.cards.length && !incoming.arcs.length && !restored.rulings.length && !restored.facts.length && !restored.conditions.length) throw new Error('The file has no Saga memories.');
+    for (const key of ['rulings', 'facts', 'conditions']) {
+        const dest = gm.world[key];
+        for (const item of restored[key]) {
+            if (dest.some(x => x.id === item.id || (key === 'facts' && x.key === item.key))) continue;
+            if (key === 'conditions' && !item.closed) item.pending = true;
+            dest.push(item);
+        }
+    }
+    gm.save();
     state.cards = mergeVaultCards(state.cards, incoming.cards);
     const byId = new Map(state.arcs.map(arc => [arc.id, arc]));
     for (const arc of incoming.arcs) {
@@ -468,7 +595,23 @@ function renderSettings() {
         profileSelect.value = settings.profileId;
     }
     renderKindSettings(panel);
+    const gmSelect = panel.querySelector('#saga-gm-profile');
+    if (gmSelect) {
+        gmSelect.replaceChildren(new Option('Select a profile', ''), ...list.map(p => new Option(p.name || p.model || p.id, p.id)));
+        gmSelect.value = settings.gmProfile;
+        const issue = gm.peek(ctx().chat?.at(-1));
+        panel.querySelector('#saga-gm-status').textContent = !settings.assisted || !settings.enabled ? 'Paused'
+            : !gmReady() ? 'Choose an available profile to activate.'
+                : issue ? 'Pending · ' + issue : gmStatus || 'Ready for narrator requests.';
+        panel.querySelector('#saga-gm-dismiss').hidden = !issue;
+        renderWorld(panel, gm.world, ctx().chat || []);
+    }
     const values = {
+        'saga-gm-protocol': settings.gmProtocol || DEFAULT_PROTOCOL,
+        'saga-gm-limit': settings.gmLimit,
+        'saga-gm-cooldown': settings.gmCooldown,
+        'saga-gm-mode': settings.gmMode,
+        'saga-gm-triggers': settings.gmTriggers,
         'saga-set-auto-every': settings.autoEvery,
         'saga-set-arc-every': settings.arcEvery,
         'saga-set-batch': settings.batchSize,
@@ -484,6 +627,9 @@ function renderSettings() {
         if (field && document.activeElement !== field) field.value = String(value);
     }
     const checks = {
+        'saga-gm-enabled': settings.assisted,
+        'saga-gm-extract': settings.gmExtract,
+        'saga-gm-progression': settings.gmProgression,
         'saga-set-enabled': settings.enabled,
         'saga-set-auto': settings.auto,
         'saga-set-approve': settings.autoApprove,
@@ -510,6 +656,11 @@ function renderSettings() {
         else if (view.status) status.textContent = view.status;
         else status.textContent = `${state.cards.filter(card => !card.archived).length} memories · ${state.arcs.filter(arc => !arc.archived && !arc.deleted).length} chapters · ${pendingCount()} messages pending`;
     }
+    const report = panel.querySelector('#saga-scan-report');
+    if (report) {
+        report.hidden = !view.scanReport?.length;
+        report.querySelector('pre').textContent = view.scanReport?.join('\n') || '';
+    }
     const scanButton = panel.querySelector('#saga-set-scan');
     if (scanButton) {
         scanButton.textContent = view.busy ? 'Stop' : 'Scan new';
@@ -530,6 +681,15 @@ function renderKindSettings(panel) {
 
 const SETTING_IDS = {
     'saga-set-enabled': 'enabled',
+    'saga-gm-enabled': 'assisted',
+    'saga-gm-profile': 'gmProfile',
+    'saga-gm-protocol': 'gmProtocol',
+    'saga-gm-limit': 'gmLimit',
+    'saga-gm-cooldown': 'gmCooldown',
+    'saga-gm-mode': 'gmMode',
+    'saga-gm-triggers': 'gmTriggers',
+    'saga-gm-extract': 'gmExtract',
+    'saga-gm-progression': 'gmProgression',
     'saga-set-auto': 'auto',
     'saga-set-profile': 'profileId',
     'saga-set-auto-every': 'autoEvery',
@@ -547,6 +707,7 @@ const SETTING_IDS = {
 };
 
 function setSetting(key, value) {
+    if (['enabled', 'assisted', 'gmProfile', 'gmMode'].includes(key)) resetGm();
     settings = normalizeSettings({ ...settings, [key]: value });
     if (key === 'pov') view.pov = settings.pov;
     persistSettings();
@@ -578,7 +739,17 @@ function bindSettings() {
     panel.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (!button) return;
-        if (button.id === 'saga-set-scan') {
+        if (button.id === 'saga-world-add' || button.dataset.worldId) {
+            const error = changeWorld(panel, button, gm, ctx().chat || []);
+            if (error) globalThis.toastr?.warning?.(error, 'Saga');
+            renderSettings();
+        } else if (button.id === 'saga-gm-reset') {
+            setSetting('gmProtocol', '');
+        } else if (button.id === 'saga-gm-dismiss') {
+            gm.dismiss(ctx().chat.at(-1));
+            gmStatus = 'Request dismissed.';
+            renderSettings();
+        } else if (button.id === 'saga-set-scan') {
             if (runBusy) stopRun(); else processNext({ manual: true });
         } else if (button.id === 'saga-set-scan-all') {
             scanAll();
@@ -1172,6 +1343,11 @@ function onRootSubmit(event) {
 }
 
 function onMessageChanged(index, reason) {
+    invalidateWorld(gm.world, Number(index));
+    gm.save();
+    gm.dismiss(ctx().chat[index]);
+    gm.dismiss(ctx().chat[Number(index) + 1]);
+    renderSettings();
     const number = Number(index);
     if (!Number.isFinite(number)) return;
     const count = markMessageChanged(state, number);
@@ -1187,6 +1363,8 @@ function onMessageChanged(index, reason) {
 function onMessageDeleted(index) {
     const number = Number(index);
     if (!Number.isFinite(number)) return;
+    invalidateWorld(gm.world, number);
+    gm.save();
     const result = handleMessageDeleted(state, number);
     saveState();
     updatePrompt();
@@ -1196,6 +1374,7 @@ function onMessageDeleted(index) {
 }
 
 function onChatChanged() {
+    resetGm();
     loadSettings();
     ensureLauncher();
     loadChat();
@@ -1216,14 +1395,31 @@ function bindEvents() {
         updatePrompt();
     });
     c.eventSource.on(c.eventTypes.CHAT_CHANGED, onChatChanged);
+    c.eventSource.on(c.eventTypes.MESSAGE_RECEIVED, (index, type) => {
+        if (!gmReady() || settings.gmMode === 'silent' || type === 'first_message') return;
+        const message = ctx().chat[index];
+        gm.queue(message);
+        if (gm.peek(message)) {
+            gmStatus = '';
+            globalThis.toastr?.info?.('GM request queued for your next turn. Dismiss in Saga settings.', 'Saga');
+        }
+        renderSettings();
+    });
+    c.eventSource.on(c.eventTypes.GENERATION_STOPPED, () => gmController?.abort());
     c.eventSource.on(c.eventTypes.CHAT_LOADED, () => setTimeout(onChatChanged, 0));
     c.eventSource.on(c.eventTypes.GENERATION_ENDED, () => {
+        clearGmPrompts();
         autoChain = 0;
         scheduleAuto();
     });
     c.eventSource.on(c.eventTypes.MESSAGE_EDITED, index => onMessageChanged(index, 'edited'));
     c.eventSource.on(c.eventTypes.MESSAGE_SWIPED, index => onMessageChanged(index, 'swiped'));
-    c.eventSource.on(c.eventTypes.MESSAGE_DELETED, index => onMessageDeleted(index));
+    c.eventSource.on(c.eventTypes.MESSAGE_DELETED, index => {
+        const last = ctx().chat.at(-1);
+        if (!last?.is_user) gm.dismiss(last);
+        onMessageDeleted(index);
+        renderSettings();
+    });
     c.eventSource.on(c.eventTypes.GROUP_UPDATED, () => {
         view.povNames = povOptions(ctx());
         refreshVault();
@@ -1256,6 +1452,7 @@ function bindEvents() {
 function init() {
     if (booted) return;
     booted = true;
+    resetGm();
     loadSettings();
     ensureRoot();
     if (!ensureLauncher()) {
@@ -1265,7 +1462,9 @@ function init() {
     mountSettings();
     loadChat();
     bindEvents();
+    globalThis.sagaBeforeGeneration = beforeGeneration;
     globalThis.Saga = {
+        filterStreamingText: text => settings.enabled && settings.assisted && settings.gmMode !== 'silent' && settings.gmProfile ? hideSignal(text) : text,
         open: (tab = 'memories') => { view.open = true; view.tab = tab === 'story' ? 'memories' : tab; renderOverlay(); },
         close: () => { view.open = false; renderOverlay(); },
         refresh: () => { loadSettings(); loadChat(); },

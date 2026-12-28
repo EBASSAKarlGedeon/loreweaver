@@ -1,0 +1,11 @@
+{
+    "display_name": "Lucy · Court of Althoria",
+    "version": "1.0.0",
+    "author": "Local reconstruction",
+    "loading_order": 96,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "generate_interceptor": "lucyCourtAlthoriaTurn"
+}

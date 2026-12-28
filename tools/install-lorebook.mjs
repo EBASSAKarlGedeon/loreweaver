@@ -38,7 +38,7 @@ entries.forEach((entry, index) => {
         comment: entry.comment || '',
         content: entry.content || '',
         order: entry.order ?? 100 - index,
-        position: entry.position ?? 4,
+        position: entry.position ?? 1,
         depth: entry.depth ?? 10,
         disable: false,
     };

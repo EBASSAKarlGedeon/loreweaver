@@ -118,18 +118,26 @@ router.post('/models/providers', async (req, res) => {
         });
 
         if (!response.ok) {
-            return res.json({ supportsProviderSelection: false, providers: [] });
+            return res.status(502).json({ error: 'NanoGPT provider request failed' });
         }
 
         /** @type {any} */
         const data = await response.json();
         const providers = Array.isArray(data?.providers)
-            ? data.providers.filter(p => p?.available !== false).map(p => p.provider).filter(Boolean)
+            ? data.providers.filter(p => typeof p?.provider === 'string' && p.provider).map(p => ({
+                id: p.provider,
+                name: p.displayName || p.provider,
+                available: p.available !== false,
+                tps: p.tps ?? null,
+                ttftMs: p.ttftMs ?? null,
+            }))
             : [];
 
         return res.json({
             supportsProviderSelection: Boolean(data?.supportsProviderSelection),
             providers,
+            autoTps: data?.autoTps ?? null,
+            autoTtftMs: data?.autoTtftMs ?? null,
         });
     } catch (error) {
         console.error(error);

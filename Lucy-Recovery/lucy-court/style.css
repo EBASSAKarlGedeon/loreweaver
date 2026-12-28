@@ -1,0 +1,33 @@
+#lucy-althoria-controls {
+    box-sizing: border-box;
+    width: 100%;
+    padding: .3rem .75rem;
+    font-size: .88em;
+    color: var(--SmartThemeBodyColor, inherit);
+    background: var(--SmartThemeBlurTintColor, #302a36);
+    border-top: 1px solid var(--SmartThemeBorderColor, #806975);
+}
+#lucy-althoria-controls summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: .22rem 0;
+    overflow-wrap: anywhere;
+}
+#lucy-althoria-controls > div {
+    display:flex;
+    gap:.4rem;
+    flex-wrap:wrap;
+    margin:.45rem 0;
+}
+#lucy-althoria-controls select {
+    flex: 1 1 10rem;
+    min-width: 0;
+    min-height: 2rem;
+    margin:0;
+    cursor:pointer;
+}
+#lucy-althoria-controls small {
+    display: block;
+    margin: .25rem 0 .4rem;
+    font-size: .94em;
+}

@@ -1,4 +1,5 @@
 import { convertJanitorBio } from './weavers-vault-janitor-html.js';
+import { expandJanitorPronouns, replaceCharMacro } from './weavers-vault-janitor-separate.js';
 
 /**
  * Weaver's Vault — JanitorAI source logic.
@@ -295,7 +296,7 @@ export function janitorBioToNotes(html, author = '') {
     }
 }
 
-export function janitorCardFields(meta, { body = '' } = {}) {
+export function janitorCardFields(meta, { body = '', pronouns = 'he', pronounCounter = null } = {}) {
     const source = meta && typeof meta === 'object' ? meta : {};
     const text = value => (typeof value === 'string' ? value : '');
     const firstMessages = Array.isArray(source.first_messages)
@@ -307,23 +308,31 @@ export function janitorCardFields(meta, { body = '' } = {}) {
         ...(Array.isArray(source.custom_tags) ? source.custom_tags.filter(tag => typeof tag === 'string') : []),
     ].map(tag => String(tag).trim()).filter(Boolean);
 
+    // `{{char}}` becomes the short chat name ("Nao"): a stored card expands the
+    // macro to its whole `name` subtitle in SillyTavern, which reads wrong
+    // wherever the macro sits mid-word ({{char}}ko → Naoko).
+    const chatName = text(source.chat_name);
+    // `{{sub}}`/`{{obj}}`/`{{poss}}`/`{{poss_p}}` are JanitorAI-only persona
+    // macros; they would reach the prompt as literals, so they expand here too.
+    const named = value => expandJanitorPronouns(replaceCharMacro(value, chatName), pronouns, pronounCounter);
+
     return {
         name: text(source.name) || text(source.chat_name),
         // The body: recovered text when we have it, otherwise the public one.
-        description: text(body) || text(source.personality),
+        description: named(text(body) || text(source.personality)),
         // Glaze always emits an empty personality; the body already carries it.
         personality: '',
-        scenario: text(source.scenario),
-        first_mes: primaryFirst,
-        mes_example: text(source.example_dialogs) || text(source.mes_example),
+        scenario: named(text(source.scenario)),
+        first_mes: named(primaryFirst),
+        mes_example: named(text(source.example_dialogs) || text(source.mes_example)),
         // The listing `description` is a public bio, never the card body. It keeps
         // its formatting: the converter is a port of the user's own janitor2st.py
         // (see janitor-html.js), which is what ~40 manual conversions settled on.
-        creator_notes: janitorBioToNotes(text(source.description), text(source.creator_name) || text(source.creator)),
+        creator_notes: named(janitorBioToNotes(text(source.description), text(source.creator_name) || text(source.creator))),
         creator: text(source.creator_name) || text(source.creator),
         creatorId: text(source.creator_id),
         tags: dedupeTags(tags),
-        alternate_greetings: [...new Set(firstMessages.slice(1).filter(Boolean))],
+        alternate_greetings: [...new Set(firstMessages.slice(1).filter(Boolean))].map(named),
     };
 }
 
@@ -335,12 +344,18 @@ export function janitorCardFields(meta, { body = '' } = {}) {
  * where imports used to get blanked (see PITFALLS). `vault_url` is the canonical
  * public page, so a provenance-based cleanup can match one file exactly.
  * @param {Record<string, any>} meta detail payload
- * @param {{body?: string, avatarUrl?: string, retrievedAt?: string}} [options]
+ * @param {{body?: string, avatarUrl?: string, retrievedAt?: string, pronouns?: 'he'|'she', pronounCounter?: {n: number}|null}} [options]
  * @returns {{spec: string, spec_version: string, data: Record<string, any>}}
  */
-export function janitorCardCharacter(meta, { body = '', avatarUrl = '', retrievedAt = new Date().toISOString() } = {}) {
+export function janitorCardCharacter(meta, {
+    body = '',
+    avatarUrl = '',
+    retrievedAt = new Date().toISOString(),
+    pronouns = 'he',
+    pronounCounter = null,
+} = {}) {
     const id = String(meta?.id ?? '').trim();
-    const fields = janitorCardFields(meta, { body });
+    const fields = janitorCardFields(meta, { body, pronouns, pronounCounter });
     const counts = meta?.token_counts && typeof meta.token_counts === 'object' ? meta.token_counts : {};
     return {
         spec: 'chara_card_v2',
@@ -828,15 +843,17 @@ function janitorCharacterBookPosition(entry) {
  * `id` is assigned by index: JanitorAI entry ids are UUIDs (measured), while
  * `convertCharacterBook` uses `entry.id` as the numeric `uid`.
  * @param {any[]} entries
- * @param {{name?: string}} [options]
+ * @param {{name?: string, expand?: (text: string) => string}} [options]
+ *   `expand` transforms every entry body; the import passes JanitorAI's
+ *   pronoun-macro expansion here so a public book matches its card.
  * @returns {{name: string, entries: object[]}}
  */
-export function janitorScriptToCharacterBook(entries, { name = '' } = {}) {
+export function janitorScriptToCharacterBook(entries, { name = '', expand = text => text } = {}) {
     const out = [];
     const source = Array.isArray(entries) ? entries : [];
     for (const entry of source) {
         if (!entry || typeof entry !== 'object') continue;
-        const content = String(entry.content ?? entry.text ?? '').trim();
+        const content = expand(String(entry.content ?? entry.text ?? '').trim());
         if (!content) continue;
         const constant = entry.constant === true;
         const rawProbability = janitorNumberOf(entry.probability);

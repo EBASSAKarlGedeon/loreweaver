@@ -45,6 +45,35 @@ export function getSystemContent(payload) {
     return '';
 }
 
+// Since 2026-12 the site moved the (closed) lorebook out of the system prompt
+// and into the *last user message*, wrapped in `<context> … </context>`, with
+// the user's own line after the block. See PITFALLS.md, 2026-12-12.
+const RE_CONTEXT_BLOCK = /<context>([\s\S]*?)<\/context>/gi;
+
+/**
+ * The lore blocks the site now injects inside user messages.
+ *
+ * Every `<context>` block of every `user` message is concatenated in order; the
+ * caller de-duplicates. A payload without any block answers `''`, which keeps
+ * the older shape (lore in the system message) working unchanged.
+ * @param {unknown} payload
+ * @returns {string}
+ */
+export function getContextContent(payload) {
+    const messages = payload && typeof payload === 'object' ? payload.messages : null;
+    if (!Array.isArray(messages)) return '';
+    const blocks = [];
+    for (const message of messages) {
+        if (!message || message.role !== 'user' || typeof message.content !== 'string') continue;
+        RE_CONTEXT_BLOCK.lastIndex = 0;
+        let match;
+        while ((match = RE_CONTEXT_BLOCK.exec(message.content)) !== null) {
+            if (match[1].trim()) blocks.push(match[1]);
+        }
+    }
+    return blocks.join('\n\n');
+}
+
 const RE_LEADING_JAILBREAK = /^\s*(?:\[[^\]]*\]\s*)+/;
 const RE_PERSONA_BLOCK = /<[^<>\n]*?Persona>[\s\S]*?<\/[^<>\n]*?Persona>/gi;
 const RE_SCENARIO_BLOCK = /<Scenario>[\s\S]*?<\/Scenario>/gi;
@@ -210,14 +239,21 @@ export function mergeLorebookTexts(texts) {
  */
 export function separate(payload, { knownCard = '', publicContents = [] } = {}) {
     const systemContent = getSystemContent(payload);
+    // New shape (2026-12): the lorebook sits in a user message. Both sources are
+    // read and merged, so payloads from either era separate correctly.
+    const contextContent = getContextContent(payload);
     const wrapped = stripWrappers(systemContent);
     const subtracted = subtractKnownCard(wrapped.out, knownCard);
     const stripped = stripPublicEntries(subtracted.out, publicContents);
-    const lorebookText = tidy(stripped.out);
+    const contextual = stripPublicEntries(contextContent, publicContents);
+    const lorebookText = contextContent
+        ? tidy(mergeLorebookTexts([stripped.out, contextual.out]))
+        : tidy(stripped.out);
 
     const removed = [...wrapped.removed];
     if (subtracted.removed.length) removed.push({ label: 'knownCard', text: subtracted.removed.join('\n') });
-    if (stripped.removed.length) removed.push({ label: 'publicLorebook', text: stripped.removed.join('\n\n') });
+    const publicRemoved = [...stripped.removed, ...contextual.removed];
+    if (publicRemoved.length) removed.push({ label: 'publicLorebook', text: publicRemoved.join('\n\n') });
 
     return { systemContent, lorebookText, removed, entries: splitEntries(lorebookText) };
 }
@@ -318,6 +354,117 @@ export function restoreMacros(text, { charNames = [], userName = '', userNames =
     for (const name of pick(charNames)) out = out.split(name).join('{{char}}');
     for (const name of pick([userName, ...userNames])) out = out.split(name).join('{{user}}');
     return out;
+}
+
+/**
+ * Replace the literal `{{char}}` macro with the site's short chat name.
+ *
+ * Stored cards are read back without JanitorAI's macro expansion being a
+ * problem, but a card whose `name` is a whole subtitle ("Nao - The Sunshine of
+ * The School") expands `{{char}}` to that entire string in SillyTavern. The
+ * site's `chat_name` is the display name authors actually write with ("Nao"),
+ * so `{{char}}ko` becomes `Naoko`. An empty chat name leaves the text untouched.
+ * @param {string} text
+ * @param {string} chatName
+ * @returns {string}
+ */
+export function replaceCharMacro(text, chatName) {
+    const input = String(text ?? '');
+    const name = String(chatName ?? '').trim();
+    if (!name || !input.includes('{{char}}')) return input;
+    return input.split('{{char}}').join(name);
+}
+
+/**
+ * JanitorAI's persona-pronoun macros: `{{sub}}` (he/she), `{{obj}}` (him/her),
+ * `{{poss}}` (his/her) and `{{poss_p}}` (his/hers). They are the *player's*
+ * pronouns — cards say "Use …, and {{poss_p}} for {{user}}" — and outside
+ * JanitorAI they leak into the prompt as literals, because SillyTavern has no
+ * such macros. Expanded on import, per the gender chosen in the Vault settings.
+ */
+const JANITOR_PRONOUNS = {
+    he: { sub: 'he', obj: 'him', poss: 'his', possP: 'his' },
+    she: { sub: 'she', obj: 'her', poss: 'her', possP: 'hers' },
+};
+
+/** The "he is" words that make `{{sub}}'s` a contraction rather than a possessive. */
+const SUB_CONTRACTIONS = new Set([
+    'not', 'going', 'gonna', 'been', 'being', 'always', 'still', 'just', 'already',
+    'about', 'probably', 'definitely', 'getting', 'got', 'happy', 'sure', 'right',
+    'wrong', 'too', 'very', 'the', 'so', 'such',
+]);
+
+const SENTENCE_START = /[.!?:"'*(\[–—\-\n\r]/;
+
+function startsSentence(text, index) {
+    let k = index - 1;
+    while (k >= 0 && (text[k] === ' ' || text[k] === '\t')) k--;
+    return k < 0 || SENTENCE_START.test(text[k]);
+}
+
+const capitalized = word => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** Replace every `needle` with `word`, capitalising when it starts a sentence. */
+function substitutePronounMacro(text, needle, word, counter) {
+    if (!text.includes(needle)) return text;
+    let out = '';
+    let i = 0;
+    while (true) {
+        const j = text.indexOf(needle, i);
+        if (j < 0) {
+            out += text.slice(i);
+            return out;
+        }
+        out += text.slice(i, j);
+        out += startsSentence(text, j) ? capitalized(word) : word;
+        if (counter) counter.n += 1;
+        i = j + needle.length;
+    }
+}
+
+/**
+ * Expand JanitorAI's pronoun macros in one text field.
+ *
+ * `{{sub}}'s` is two different words: a contraction ("{{sub}}'s not going" →
+ * "he's not going") or a possessive ("{{sub}}'s father" → "his father"), so the
+ * following word decides. A repeated list item ("his, {{poss_p}}, and") is
+ * collapsed instead of becoming "his, his".
+ * @param {string} text
+ * @param {'he'|'she'} [gender]
+ * @param {{n: number}|null} [counter] incremented per macro occurrence
+ * @returns {string}
+ */
+export function expandJanitorPronouns(text, gender = 'he', counter = null) {
+    const input = String(text ?? '');
+    if (!input || (!input.includes('{{sub}}') && !input.includes('{{obj}}')
+        && !input.includes('{{poss}}') && !input.includes('{{poss_p}}'))) {
+        return input;
+    }
+    const set = JANITOR_PRONOUNS[janitorPronounGender(gender)];
+    // Possessive/contraction first: it must consume the "'s" before the plain
+    // `{{sub}}` pass could leave it dangling as "he's father".
+    let out = input.replace(/\{\{sub\}\}(['’])s/g, (match, apostrophe, offset, whole) => {
+        const next = (/^\s*([A-Za-z]+)/.exec(whole.slice(offset + match.length))?.[1] ?? '').toLowerCase();
+        if (counter) counter.n += 1;
+        const word = SUB_CONTRACTIONS.has(next) ? `${set.sub}${apostrophe}s` : set.poss;
+        return startsSentence(whole, offset) ? capitalized(word) : word;
+    });
+    out = substitutePronounMacro(out, '{{obj}}', set.obj, counter);
+    out = substitutePronounMacro(out, '{{poss_p}}', set.possP, counter);
+    out = substitutePronounMacro(out, '{{poss}}', set.poss, counter);
+    out = substitutePronounMacro(out, '{{sub}}', set.sub, counter);
+    // "his, {{poss_p}}, and" expands to "his, his, and": drop the duplicate item.
+    return out.replace(/\b(his|her|hers)\b,\s*\1,\s*and\b/gi, '$1, and');
+}
+
+/**
+ * Validate a caller-supplied gender: anything but an explicit "she" is "he",
+ * the default the user chose for their own persona.
+ * @param {unknown} value
+ * @returns {'he'|'she'}
+ */
+export function janitorPronounGender(value) {
+    return String(value ?? '').trim().toLowerCase() === 'she' ? 'she' : 'he';
 }
 
 // `created by <author> 2026© on janitorai.com`, alone on its line or appended to

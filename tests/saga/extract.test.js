@@ -3,8 +3,39 @@ import assert from 'node:assert/strict';
 import {
     arcWindow, nextWindow, regenerateChapter, runArc, runExtraction, validateCards,
 } from '../../public/scripts/extensions/saga/src/extract.js';
-import { parseJsonObject, repairMessages } from '../../public/scripts/extensions/saga/src/prompt.js';
+import { parseJsonObject, repairMessages, transcriptStats } from '../../public/scripts/extensions/saga/src/prompt.js';
 import { deleteArc, normalizeCard, normalizeState } from '../../public/scripts/extensions/saga/src/schema.js';
+
+test('chapter backlog retries the earliest interval without expanding it', () => {
+    const c = { chat: Array(81) };
+    const state = normalizeState({ lastExtractedIndex: 80, lastArcIndex: -1 });
+    const ranges = [];
+    for (let win; (win = arcWindow(state, c, { arcEvery: 12 }));) {
+        assert.deepEqual(arcWindow(state, c, { arcEvery: 12 }), win);
+        ranges.push([win.from, win.to]);
+        state.lastArcIndex = win.to;
+    }
+    assert.deepEqual(ranges, [[0, 11], [12, 23], [24, 35], [36, 47], [48, 59], [60, 71]]);
+});
+
+test('scan counts excluded, empty, truncated and over-budget messages', () => {
+    const messages = [{ is_system: true }, { mes: '' }, { mes: 'x'.repeat(1500) }, { mes: 'y'.repeat(500) }];
+    const stats = transcriptStats(messages, 0, 3, { perMessage: 1400, total: 1600 });
+    assert.equal(stats.skipped, 3);
+    assert.equal(stats.truncated, 1);
+    assert.match(stats.text, /^\[2\]/);
+});
+
+test('default extraction budget fits twelve 2048-character messages plus labels', () => {
+    const messages = Array.from({ length: 12 }, () => ({ name: 'Alice', mes: 'x'.repeat(2048) }));
+    messages[0].mes += 'y';
+    messages.push({ mes: 'z' });
+    const stats = transcriptStats(messages, 0, 12);
+    assert.equal(stats.skipped, 1);
+    assert.equal(stats.truncated, 1);
+    assert.ok(stats.text.includes('x'.repeat(2047) + '…'));
+    assert.ok(stats.text.endsWith('[11] Alice: ' + 'x'.repeat(2048)));
+});
 
 function chat() {
     return [
